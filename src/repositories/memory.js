@@ -1,5 +1,3 @@
-import { DomainError } from '../domain/errors.js';
-
 // Build 4: a repository that keeps everything in memory.
 // It only reads and writes. Every rule lives in the services.
 // Build 5 adds src/repositories/sqlite.js with the same async methods. The
@@ -11,30 +9,24 @@ import { DomainError } from '../domain/errors.js';
 const copy = (record) => (record === undefined ? undefined : structuredClone(record));
 
 export function createMemoryRepository() {
+  const users = new Map(); // userId -> user
   const events = new Map(); // eventId -> event
   const tiers = new Map(); // tierId -> tier
   const bookings = new Map(); // reference -> booking  (O(1) lookup by reference)
-  const users = new Map(); // userId -> user
-
-  const copyUser = (user) => {
-    if (!user) return undefined;
-    const { passwordHash, ...publicFields } = user;
-    return { ...publicFields, passwordHash };
-  };
 
   return {
     async insertUser(user) {
-      if ([...users.values()].some((saved) => saved.email === user.email)) {
-        throw new DomainError('EMAIL_TAKEN', 'This email address is already registered');
+      if ([...users.values()].some((existing) => existing.email === user.email)) {
+        throw new Error('UNIQUE constraint failed: users.email');
       }
       users.set(user.id, copy(user));
-      return copyUser(users.get(user.id));
+      return copy(user);
     },
     async findUserByEmail(email) {
-      return copyUser([...users.values()].find((user) => user.email === email));
+      return copy([...users.values()].find((user) => user.email === email));
     },
     async findUserById(id) {
-      return copyUser(users.get(id));
+      return copy(users.get(id));
     },
 
     async insertEvent(event) {
@@ -50,6 +42,9 @@ export function createMemoryRepository() {
     },
     async listEvents() {
       return [...events.values()].map(copy);
+    },
+    async listEventsByOrganizer(organizerId) {
+      return [...events.values()].filter((event) => event.organizerId === organizerId).map(copy);
     },
 
     async insertTier(tier) {
@@ -90,10 +85,9 @@ export function createMemoryRepository() {
     async findBookingByReference(reference) {
       return copy(bookings.get(reference));
     },
-    async listBookingsByUser(userId) {
-      return [...bookings.values()]
-        .filter((booking) => booking.userId === userId)
-        .map(copy);
+    async listBookingsForUser(userId) {
+      // Newest first, the same order as sqlite.js.
+      return [...bookings.values()].filter((booking) => booking.userId === userId).reverse().map(copy);
     },
     async updateBooking(booking) {
       bookings.set(booking.reference, copy(booking));

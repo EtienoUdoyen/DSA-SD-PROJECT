@@ -6,13 +6,21 @@
 // The statements are prepared once, when the repository is created.
 
 import { openDatabase } from '../db/connection.js';
-import { DomainError } from '../domain/errors.js';
 
 // Rows use snake_case columns; the rest of the app uses camelCase objects.
 // Empty optional columns (NULL) are left out, the same as in memory.js.
 function withoutNulls(record) {
   return Object.fromEntries(Object.entries(record).filter(([, value]) => value !== null));
 }
+
+const toUser = (row) =>
+  row && {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    role: row.role,
+    passwordHash: row.password_hash,
+  };
 
 const toEvent = (row) =>
   row && {
@@ -52,26 +60,13 @@ const toBooking = (row) =>
     cancelledAt: row.cancelled_at,
   });
 
-const toUser = (row) =>
-  row && {
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    passwordHash: row.password_hash,
-    role: row.role,
-    createdAt: row.created_at,
-  };
-
 export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
   const sql = {
     ensureUser: db.prepare('INSERT OR IGNORE INTO users (id) VALUES (?)'),
-
     insertUser: db.prepare(
-      `INSERT INTO users (id, name, email, password_hash, role)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(email) DO NOTHING`,
+      'INSERT INTO users (id, name, email, role, password_hash) VALUES (?, ?, ?, ?, ?)',
     ),
-    findUserByEmail: db.prepare('SELECT * FROM users WHERE email = ? COLLATE NOCASE'),
+    findUserByEmail: db.prepare('SELECT * FROM users WHERE email = ?'),
     findUserById: db.prepare('SELECT * FROM users WHERE id = ?'),
 
     insertEvent: db.prepare(
@@ -84,6 +79,7 @@ export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
        WHERE id = ?`,
     ),
     listEvents: db.prepare('SELECT * FROM events ORDER BY rowid'),
+    listEventsByOrganizer: db.prepare('SELECT * FROM events WHERE organizer_id = ? ORDER BY rowid'),
 
     insertTier: db.prepare(
       `INSERT INTO ticket_tiers (id, event_id, name, price_cents, capacity, sold)
@@ -110,9 +106,7 @@ export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ),
     findBookingByReference: db.prepare('SELECT * FROM bookings WHERE reference = ?'),
-    listBookingsByUser: db.prepare(
-      'SELECT * FROM bookings WHERE user_id = ? ORDER BY created_at DESC',
-    ),
+    listBookingsForUser: db.prepare('SELECT * FROM bookings WHERE user_id = ? ORDER BY created_at DESC, rowid DESC'),
     updateBooking: db.prepare(
       `UPDATE bookings SET status = ?, charge_id = ?, paid_at = ?, cancelled_at = ?
        WHERE reference = ?`,
@@ -124,25 +118,13 @@ export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
   const findBooking = (reference) => toBooking(sql.findBookingByReference.get(reference));
 
   return {
-
     async insertUser(user) {
-      const result = sql.insertUser.run(
-        user.id,
-        user.name,
-        user.email,
-        user.passwordHash,
-        user.role,
-      );
-      if (result.changes !== 1) {
-        throw new DomainError('EMAIL_TAKEN', 'This email address is already registered');
-      }
+      sql.insertUser.run(user.id, user.name, user.email, user.role, user.passwordHash);
       return toUser(sql.findUserById.get(user.id));
     },
-
     async findUserByEmail(email) {
       return toUser(sql.findUserByEmail.get(email));
     },
-
     async findUserById(id) {
       return toUser(sql.findUserById.get(id));
     },
@@ -169,6 +151,9 @@ export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
     },
     async listEvents() {
       return sql.listEvents.all().map(toEvent);
+    },
+    async listEventsByOrganizer(organizerId) {
+      return sql.listEventsByOrganizer.all(organizerId).map(toEvent);
     },
 
     async insertTier(tier) {
@@ -216,8 +201,8 @@ export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
     async findBookingByReference(reference) {
       return findBooking(reference);
     },
-    async listBookingsByUser(userId) {
-      return sql.listBookingsByUser.all(userId).map(toBooking);
+    async listBookingsForUser(userId) {
+      return sql.listBookingsForUser.all(userId).map(toBooking);
     },
     async updateBooking(booking) {
       sql.updateBooking.run(
