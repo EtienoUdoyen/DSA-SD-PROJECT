@@ -8,8 +8,12 @@ import { requireDate, requireText, requireWholeNumber } from '../domain/validati
 
 export function requireActor(actorId) {
   if (typeof actorId !== 'string' || actorId.trim() === '') {
-    throw new DomainError('UNAUTHENTICATED', 'Say who you are with the x-user-id header');
+    throw new DomainError(
+      'UNAUTHENTICATED',
+      'Authentication required. Provide a valid Bearer token.'
+    );
   }
+
   return actorId.trim();
 }
 

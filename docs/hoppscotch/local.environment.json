@@ -9,21 +9,6 @@
       "secret": false
     },
     {
-      "key": "organizerId",
-      "value": "org-1",
-      "secret": false
-    },
-    {
-      "key": "attendeeId",
-      "value": "ada",
-      "secret": false
-    },
-    {
-      "key": "otherAttendeeId",
-      "value": "bayo",
-      "secret": false
-    },
-    {
       "key": "eventId",
       "value": "",
       "secret": false
@@ -47,6 +32,21 @@
       "key": "cancelReference",
       "value": "",
       "secret": false
+    },
+    {
+      "key": "organizerToken",
+      "value": "",
+      "secret": true
+    },
+    {
+      "key": "attendeeToken",
+      "value": "",
+      "secret": true
+    },
+    {
+      "key": "otherAttendeeToken",
+      "value": "",
+      "secret": true
     }
   ]
 }

@@ -62,13 +62,13 @@ Criteria: see [Build 2](build-2.md). They must now also pass on the screen.
 
 ## AI prompt
 
-Give your AI tool these files first: README.md, docs/user-stories.md, docs/build-7.md, docs/api-examples.md and everything in src/ and public/.
+Give your AI tool these files first: README.md, docs/user-stories.md, docs/build-7.md, docs/api-examples.md and everything in src/ and public/. Build 7's frontend is React, per the course tutor's direction; the Vite app is in `eventui/`.
 
 Then paste the prompt below. When it answers, do not trust it yet: read the code, run the checks in "Done when", and write what was wrong in `docs/ai-log.md`.
 
 ```text
-We are building Build 7 of the Event Ticketing capstone, in plain JavaScript
-(ES modules, Node 22.13 or newer, no outside packages). Read README.md,
+We are building Build 7 of the Event Ticketing capstone, with a React frontend
+and a plain JavaScript API (ES modules, Node 22.13 or newer). Read README.md,
 docs/user-stories.md, docs/build-7.md, docs/api-examples.md and everything in
 src/ and public/ before you write anything.
 
@@ -85,16 +85,16 @@ src/ and public/ before you write anything.
    unknown email give the same INVALID_CREDENTIALS error. A repeated email
    gives EMAIL_TAKEN.
 
-4. src/http/guards.js: requireUser and requireRole. Replace the x-user-id
+4. src/http/guards.js: requireUser and requireRole. Replace the legacy identity
    header everywhere with the bearer token. Ownership checks:
    - an attendee can only read or cancel their own bookings (another person's
      booking gives NOT_FOUND)
    - an organizer can only change their own events (otherwise FORBIDDEN)
 
-5. Frontend: replace the mock api.js with one that uses fetch and sends
-   Authorization: Bearer <token>. Add public/js/session.js, login.html,
-   tickets.html (my tickets) and organizer.html (create events and tiers,
-   publish). Show loading and error states.
+5. Frontend: replace mock data access with fetch and send
+   Authorization: Bearer <token>. Use React for login.html, tickets.html (my
+   tickets) and organizer.html (create events and tiers, publish). Show loading
+   and error states.
 
 6. Tests: signup, login, bad token, expired token, wrong role, and one
    attendee reading another's booking.

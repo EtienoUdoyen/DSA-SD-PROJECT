@@ -14,8 +14,19 @@ a restart. Run `npm run seed` once for a few sample events, or delete the
 `data/` folder to start empty. Ids and booking references are new for every
 event and booking: copy them from each response into the variables below.
 
-Until Build 7 adds login, the caller says who they are with the `x-user-id`
-header. Calls that change data need it.
+## Authentication
+
+Sign up or log in to receive a signed token. The frontend keeps the token and
+sends it as `Authorization: Bearer <token>` on protected requests.
+
+```bash
+curl -s -X POST http://localhost:3000/api/auth/signup \
+  -H 'content-type: application/json' \
+  -d '{"name":"Ada","email":"ada@example.com","password":"Password123!","role":"attendee"}'
+```
+
+Copy `token` from the response into `ATTENDEE_TOKEN`. Sign up an organizer in
+the same way and save its token as `ORGANIZER_TOKEN`.
 
 ## Errors
 
@@ -28,17 +39,17 @@ Every error has the same shape:
 | Code | Status | When |
 |---|---|---|
 | `VALIDATION`, `INVALID_JSON` | 400 | The input is missing or wrong |
-| `UNAUTHENTICATED` | 401 | No `x-user-id` header |
+| `UNAUTHENTICATED` | 401 | Missing, invalid or expired Bearer token |
 | `PAYMENT_DECLINED` | 402 | The mock card was declined. The booking stays pending |
-| `FORBIDDEN` | 403 | Not your event or not your booking |
-| `NOT_FOUND` | 404 | No such event, tier, booking or route |
+| `FORBIDDEN` | 403 | Wrong role or not your event |
+| `NOT_FOUND` | 404 | No such event, tier, booking or route (including another attendee's booking) |
 | `SOLD_OUT`, `INVALID_STATE`, `INVALID_TRANSITION` | 409 | The request clashes with the current state |
 
 ## 1. Create an event (organizer)
 
 ```bash
 curl -s -X POST http://localhost:3000/api/events \
-  -H 'content-type: application/json' -H 'x-user-id: org-1' \
+  -H 'content-type: application/json' -H "authorization: Bearer $ORGANIZER_TOKEN" \
   -d '{"title":"Lagos Tech Meetup","city":"Lagos","venue":"Landmark Centre","startsAt":"2026-12-05T17:00:00Z"}'
 ```
 
@@ -54,7 +65,7 @@ EVENT_ID=paste-the-id-here
 
 ```bash
 curl -s -X POST http://localhost:3000/api/events/$EVENT_ID/tiers \
-  -H 'content-type: application/json' -H 'x-user-id: org-1' \
+  -H 'content-type: application/json' -H "authorization: Bearer $ORGANIZER_TOKEN" \
   -d '{"name":"General","priceCents":500000,"capacity":100}'
 ```
 
@@ -67,7 +78,7 @@ TIER_ID=paste-the-id-here
 ## 3. Publish the event (organizer)
 
 ```bash
-curl -s -X POST http://localhost:3000/api/events/$EVENT_ID/publish -H 'x-user-id: org-1'
+curl -s -X POST http://localhost:3000/api/events/$EVENT_ID/publish -H "authorization: Bearer $ORGANIZER_TOKEN"
 ```
 
 `200` with `"status":"published"`. An event with no tiers gets `409 INVALID_STATE`.
@@ -75,7 +86,7 @@ curl -s -X POST http://localhost:3000/api/events/$EVENT_ID/publish -H 'x-user-id
 To take it off the public list again:
 
 ```bash
-curl -s -X POST http://localhost:3000/api/events/$EVENT_ID/unpublish -H 'x-user-id: org-1'
+curl -s -X POST http://localhost:3000/api/events/$EVENT_ID/unpublish -H "authorization: Bearer $ORGANIZER_TOKEN"
 ```
 
 (Publish it again before you carry on.)
@@ -104,7 +115,7 @@ curl -s http://localhost:3000/api/events/$EVENT_ID
 
 ```bash
 curl -s -X POST http://localhost:3000/api/bookings \
-  -H 'content-type: application/json' -H 'x-user-id: ada' \
+  -H 'content-type: application/json' -H "authorization: Bearer $ATTENDEE_TOKEN" \
   -d "{\"tierId\":\"$TIER_ID\",\"quantity\":2}"
 ```
 
@@ -117,7 +128,13 @@ REF=paste-the-reference-here
 ## 7. View a booking (the attendee who made it)
 
 ```bash
-curl -s http://localhost:3000/api/bookings/$REF -H 'x-user-id: ada'
+curl -s http://localhost:3000/api/bookings/$REF -H "authorization: Bearer $ATTENDEE_TOKEN"
+```
+
+List only the signed-in attendee's bookings:
+
+```bash
+curl -s http://localhost:3000/api/bookings -H "authorization: Bearer $ATTENDEE_TOKEN"
 ```
 
 ## 8. Pay for a booking (the attendee who made it)
@@ -129,7 +146,7 @@ A declined card (`402 PAYMENT_DECLINED`, the booking stays pending):
 
 ```bash
 curl -s -X POST http://localhost:3000/api/bookings/$REF/pay \
-  -H 'content-type: application/json' -H 'x-user-id: ada' \
+  -H 'content-type: application/json' -H "authorization: Bearer $ATTENDEE_TOKEN" \
   -d '{"paymentToken":"tok_declined"}'
 ```
 
@@ -137,7 +154,7 @@ A valid card (`200`, `"status":"paid"`):
 
 ```bash
 curl -s -X POST http://localhost:3000/api/bookings/$REF/pay \
-  -H 'content-type: application/json' -H 'x-user-id: ada' \
+  -H 'content-type: application/json' -H "authorization: Bearer $ATTENDEE_TOKEN" \
   -d '{"paymentToken":"tok_success"}'
 ```
 
@@ -148,7 +165,7 @@ Paying again gets `409 INVALID_TRANSITION`, and the card is not charged a second
 Make a second booking (step 6) and cancel it. Its seats go back to the tier.
 
 ```bash
-curl -s -X POST http://localhost:3000/api/bookings/$REF/cancel -H 'x-user-id: ada'
+curl -s -X POST http://localhost:3000/api/bookings/$REF/cancel -H "authorization: Bearer $ATTENDEE_TOKEN"
 ```
 
 `200` with `"status":"cancelled"`. A paid booking gets `409 INVALID_STATE`:

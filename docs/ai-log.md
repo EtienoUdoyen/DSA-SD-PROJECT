@@ -73,3 +73,9 @@ The demo used Promise.allSettled instead of the prompt’s explicit Promise.all,
 - **Why a lock variable or a second check does not work:** A second check reads the same stale number, because every request can read before any of them writes; checking twice only makes the gap smaller, not gone. A lock variable lives in one Node process, so a second server process (or a script writing to the same database) never sees it, and a forgotten unlock after an error blocks every later booking.
 - **What was wrong (or "nothing"):** If saving the booking failed after the seat was taken, the seat stayed taken forever; added a `releaseSeats` in a `catch`. The demo used `Promise.allSettled` rather than the prompt's explicit `Promise.all`, so changed it to `Promise.all` with per-request outcome handlers. I checked that the test fails without the fix by putting the Build 4 lines back: all 4 oversell tests failed, then passed again with the fix. Known gap for Build 8: two cancel requests at the same moment could both pass the status check (refunds must release seats exactly once).
 
+
+Build 7 prompt 
+### Prompt 1: Build 7 prompt (docs/build-7.md)
+- **What I asked:** Implement password hashing and HS256 authentication, role-based access, private bookings, a React frontend, bearer-token API calls, and Build 7 tests.
+- **What came back:** Working signup/login routes, authentication guards, bearer-token booking and event ownership checks, React login/tickets/organizer pages, bearer-token API functions, and updated tests/documentation.
+- **What was wrong (or "nothing"):** The initial test setup had a typo that prevented signup and caused cascading failures. This was fixed, along with adding the memory repository's missing user and booking-list methods. The React frontend was verified in the browser with signup, event creation, publishing, booking, payment, and My Tickets. There was nothing remaining that contradicted the Build 7 rules.
