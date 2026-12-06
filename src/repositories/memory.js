@@ -1,3 +1,5 @@
+import { DomainError } from '../domain/errors.js';
+
 // Build 4: a repository that keeps everything in memory.
 // It only reads and writes. Every rule lives in the services.
 // Build 5 adds src/repositories/sqlite.js with the same async methods. The
@@ -12,8 +14,29 @@ export function createMemoryRepository() {
   const events = new Map(); // eventId -> event
   const tiers = new Map(); // tierId -> tier
   const bookings = new Map(); // reference -> booking  (O(1) lookup by reference)
+  const users = new Map(); // userId -> user
+
+  const copyUser = (user) => {
+    if (!user) return undefined;
+    const { passwordHash, ...publicFields } = user;
+    return { ...publicFields, passwordHash };
+  };
 
   return {
+    async insertUser(user) {
+      if ([...users.values()].some((saved) => saved.email === user.email)) {
+        throw new DomainError('EMAIL_TAKEN', 'This email address is already registered');
+      }
+      users.set(user.id, copy(user));
+      return copyUser(users.get(user.id));
+    },
+    async findUserByEmail(email) {
+      return copyUser([...users.values()].find((user) => user.email === email));
+    },
+    async findUserById(id) {
+      return copyUser(users.get(id));
+    },
+
     async insertEvent(event) {
       events.set(event.id, copy(event));
       return copy(event);
@@ -66,6 +89,11 @@ export function createMemoryRepository() {
     },
     async findBookingByReference(reference) {
       return copy(bookings.get(reference));
+    },
+    async listBookingsByUser(userId) {
+      return [...bookings.values()]
+        .filter((booking) => booking.userId === userId)
+        .map(copy);
     },
     async updateBooking(booking) {
       bookings.set(booking.reference, copy(booking));

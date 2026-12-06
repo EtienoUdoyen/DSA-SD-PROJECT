@@ -6,8 +6,7 @@
 -- in the JavaScript cannot store a booking for a tier that does not exist, or
 -- sell more seats than a tier has.
 
--- Until Build 7 adds signup, a user row is created the first time an id is
--- seen (in the x-user-id header). name, email and role are filled in later.
+-- Previous builds created bare user rows before signup was introduced.
 CREATE TABLE IF NOT EXISTS users (
   id          TEXT PRIMARY KEY,
   name        TEXT,

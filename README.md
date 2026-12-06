@@ -63,11 +63,12 @@ For every Build class, work on a branch named `build-N` (for example `build-2`),
 
 ## Stack
 
-- **Frontend:** HTML, CSS, JavaScript (no framework)
+- **Frontend:** React, JavaScript, CSS, built with Vite
 - **Backend:** Node.js 22.13 or newer, JavaScript API
 - **Database:** SQLite
 - **Tests:** Node's built-in test runner
-- No outside packages are needed. Check your Node version with `node --version`.
+- The API and tests use Node's built-in modules. The React frontend dependencies
+  are in `eventui/`.
 
 ## Build 1: run it
 
@@ -88,7 +89,15 @@ git clone https://github.com/dejibimbolaAyo/das-2026-capstone-project.git
 cd das-2026-capstone-project
 ```
 
-There is nothing to `npm install`. The project uses no outside packages.
+For the API-only Builds, there is nothing to install. Build 7's React frontend
+uses the dependencies in `eventui/`:
+
+```bash
+npm --prefix eventui install
+```
+
+Create `.env` from `.env.example` and set `JWT_SECRET` to a private random value
+of at least 32 characters. Never commit `.env`.
 
 ### 3. Run the demo
 
@@ -160,9 +169,13 @@ docs/              milestones, user stories and API examples
 npm start
 ```
 
+`npm start` builds the React app and starts the API. Open
+http://localhost:3000. During frontend development, run the API with `npm start`
+and Vite with `npm --prefix eventui run dev`.
+
 Open http://localhost:3000/docs for the API docs. Every route, its inputs and its errors are listed there, and you can send test requests from the page. The page is built from the OpenAPI document in `src/http/openapi.js`, served at `/openapi.json`, so change that file whenever you change a route.
 
-To use Hoppscotch, import `docs/hoppscotch/build-4.collection.json` (Collections, then Import, then Hoppscotch) and `docs/hoppscotch/local.environment.json` (Environments, then Import), select the environment, and run the folders in order. Each request saves the ids that the next one needs. You can also import `docs/openapi.json` into Hoppscotch, Postman or Insomnia; regenerate it with `npm run export:openapi`.
+To use Hoppscotch, import `docs/hoppscotch/build-4.collection.json` (Collections, then Import, then Hoppscotch) and `docs/hoppscotch/local.environment.json` (Environments, then Import). First sign up an organizer and two attendees with `/api/auth/signup`; paste their tokens into the environment's `organizerToken`, `attendeeToken` and `otherAttendeeToken` fields, then run the collection. Each request saves the ids that later requests need. You can also import `docs/openapi.json` into Hoppscotch, Postman or Insomnia; regenerate it with `npm run export:openapi`.
 
 For a walkthrough in the terminal, follow [docs/api-examples.md](docs/api-examples.md): every call, with `curl`, in the order create, publish, book, pay.
 

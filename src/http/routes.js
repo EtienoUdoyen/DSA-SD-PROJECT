@@ -1,13 +1,8 @@
-// API routes. Each handler only translates HTTP into a service call and the
-// result back into HTTP. No business rules here.
 
+import { requireUser, requireRole } from './guards.js';
 import { openApiDocument } from './openapi.js';
+import { registerAuthRoutes } from '../routes/auth.js';
 
-// Until Build 7 adds login, callers say who they are with this header.
-const userId = (request) => request.headers['x-user-id'];
-
-// Query strings are always text. Turn the number and flag fields into real
-// types, and let the domain rules decide whether they are valid.
 function toNumber(value) {
   return value === undefined || value === '' ? undefined : Number(value);
 }
@@ -19,61 +14,124 @@ function searchCriteria(query) {
     from: query.from,
     to: query.to,
     maxPriceCents: toNumber(query.maxPriceCents),
-    onlyAvailable: query.onlyAvailable === 'true' || query.onlyAvailable === '1',
+    onlyAvailable:
+      query.onlyAvailable === 'true' || query.onlyAvailable === '1',
   };
 }
 
-export function registerApiRoutes(router, { eventService, bookingService }) {
-  router.get('/openapi.json', () => ({ status: 200, body: openApiDocument }));
+export function registerApiRoutes(
+  router,
+  { eventService, bookingService, authService },
+) {
+  router.get('/openapi.json', () => ({
+    status: 200,
+    body: openApiDocument,
+  }));
 
+  registerAuthRoutes(router, { authService });
+
+  // Event routes
+
+  // Only organizers can create events.
   router.post('/api/events', async ({ request, body }) => ({
     status: 201,
-    body: await eventService.createEvent(userId(request), body),
+    body: await eventService.createEvent(
+      requireRole(request, 'organizer').id,
+      body,
+    ),
   }));
 
+  // Public event search.
   router.get('/api/events', async ({ query }) => ({
     status: 200,
-    body: { events: await eventService.searchPublishedEvents(searchCriteria(query), query.sort || 'date') },
+    body: {
+      events: await eventService.searchPublishedEvents(
+        searchCriteria(query),
+        query.sort || 'date',
+      ),
+    },
   }));
 
-  router.get('/api/events/:id', async ({ request, params }) => ({
-    status: 200,
-    body: await eventService.getEvent(userId(request), params.id),
-  }));
+  // Published events are public.
+  // An authenticated organizer can also view their own draft.
+  router.get('/api/events/:id', async ({ request, params }) => {
+    const actorId = request.headers.authorization
+      ? requireUser(request).id
+      : undefined;
 
+    return {
+      status: 200,
+      body: await eventService.getEvent(actorId, params.id),
+    };
+  });
+
+  // Only organizers can manage ticket tiers.
   router.post('/api/events/:id/tiers', async ({ request, params, body }) => ({
     status: 201,
-    body: await eventService.addTier(userId(request), params.id, body),
+    body: await eventService.addTier(
+      requireRole(request, 'organizer').id,
+      params.id,
+      body,
+    ),
   }));
 
   router.post('/api/events/:id/publish', async ({ request, params }) => ({
     status: 200,
-    body: await eventService.publishEvent(userId(request), params.id),
+    body: await eventService.publishEvent(
+      requireRole(request, 'organizer').id,
+      params.id,
+    ),
   }));
 
   router.post('/api/events/:id/unpublish', async ({ request, params }) => ({
     status: 200,
-    body: await eventService.unpublishEvent(userId(request), params.id),
+    body: await eventService.unpublishEvent(
+      requireRole(request, 'organizer').id,
+      params.id,
+    ),
   }));
 
+  // Booking routes: attendees only.
   router.post('/api/bookings', async ({ request, body }) => ({
     status: 201,
-    body: await bookingService.book(userId(request), body),
+    body: await bookingService.book(
+      requireRole(request, 'attendee').id,
+      body,
+    ),
+  }));
+
+  router.get('/api/bookings', async ({ request }) => ({
+    status: 200,
+    body: {
+      bookings: await bookingService.listBookings(
+        requireRole(request, 'attendee').id,
+      ),
+    },
   }));
 
   router.get('/api/bookings/:reference', async ({ request, params }) => ({
     status: 200,
-    body: await bookingService.getBooking(userId(request), params.reference),
+    body: await bookingService.getBooking(
+      requireRole(request, 'attendee').id,
+      params.reference,
+    ),
   }));
 
   router.post('/api/bookings/:reference/pay', async ({ request, params, body }) => ({
     status: 200,
-    body: await bookingService.pay(userId(request), params.reference, body),
+    body: await bookingService.pay(
+      requireRole(request, 'attendee').id,
+      params.reference,
+      body,
+    ),
   }));
 
   router.post('/api/bookings/:reference/cancel', async ({ request, params }) => ({
     status: 200,
-    body: await bookingService.cancel(userId(request), params.reference),
+    body: await bookingService.cancel(
+      requireRole(request, 'attendee').id,
+      params.reference,
+    ),
   }));
 
   return router;

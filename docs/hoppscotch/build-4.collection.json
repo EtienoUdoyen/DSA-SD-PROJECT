@@ -26,8 +26,8 @@
               "active": true
             },
             {
-              "key": "x-user-id",
-              "value": "<<organizerId>>",
+              "key": "Authorization",
+              "value": "Bearer <<organizerToken>>",
               "active": true
             }
           ],
@@ -55,8 +55,8 @@
               "active": true
             },
             {
-              "key": "x-user-id",
-              "value": "<<organizerId>>",
+              "key": "Authorization",
+              "value": "Bearer <<organizerToken>>",
               "active": true
             }
           ],
@@ -79,8 +79,8 @@
           "params": [],
           "headers": [
             {
-              "key": "x-user-id",
-              "value": "<<organizerId>>",
+              "key": "Authorization",
+              "value": "Bearer <<organizerToken>>",
               "active": true
             }
           ],
@@ -155,8 +155,8 @@
           "params": [],
           "headers": [
             {
-              "key": "x-user-id",
-              "value": "<<organizerId>>",
+              "key": "Authorization",
+              "value": "Bearer <<organizerToken>>",
               "active": true
             }
           ],
@@ -179,8 +179,8 @@
           "params": [],
           "headers": [
             {
-              "key": "x-user-id",
-              "value": "<<organizerId>>",
+              "key": "Authorization",
+              "value": "Bearer <<organizerToken>>",
               "active": true
             }
           ],
@@ -220,8 +220,8 @@
               "active": true
             },
             {
-              "key": "x-user-id",
-              "value": "<<attendeeId>>",
+              "key": "Authorization",
+              "value": "Bearer <<attendeeToken>>",
               "active": true
             }
           ],
@@ -244,8 +244,8 @@
           "params": [],
           "headers": [
             {
-              "key": "x-user-id",
-              "value": "<<attendeeId>>",
+              "key": "Authorization",
+              "value": "Bearer <<attendeeToken>>",
               "active": true
             }
           ],
@@ -273,8 +273,8 @@
               "active": true
             },
             {
-              "key": "x-user-id",
-              "value": "<<attendeeId>>",
+              "key": "Authorization",
+              "value": "Bearer <<attendeeToken>>",
               "active": true
             }
           ],
@@ -302,8 +302,8 @@
               "active": true
             },
             {
-              "key": "x-user-id",
-              "value": "<<attendeeId>>",
+              "key": "Authorization",
+              "value": "Bearer <<attendeeToken>>",
               "active": true
             }
           ],
@@ -331,8 +331,8 @@
               "active": true
             },
             {
-              "key": "x-user-id",
-              "value": "<<attendeeId>>",
+              "key": "Authorization",
+              "value": "Bearer <<attendeeToken>>",
               "active": true
             }
           ],
@@ -360,8 +360,8 @@
               "active": true
             },
             {
-              "key": "x-user-id",
-              "value": "<<attendeeId>>",
+              "key": "Authorization",
+              "value": "Bearer <<attendeeToken>>",
               "active": true
             }
           ],
@@ -384,8 +384,8 @@
           "params": [],
           "headers": [
             {
-              "key": "x-user-id",
-              "value": "<<attendeeId>>",
+              "key": "Authorization",
+              "value": "Bearer <<attendeeToken>>",
               "active": true
             }
           ],
@@ -408,8 +408,8 @@
           "params": [],
           "headers": [
             {
-              "key": "x-user-id",
-              "value": "<<attendeeId>>",
+              "key": "Authorization",
+              "value": "Bearer <<attendeeToken>>",
               "active": true
             }
           ],
@@ -449,8 +449,8 @@
               "active": true
             },
             {
-              "key": "x-user-id",
-              "value": "<<organizerId>>",
+              "key": "Authorization",
+              "value": "Bearer <<organizerToken>>",
               "active": true
             }
           ],
@@ -467,7 +467,7 @@
         },
         {
           "v": "1",
-          "name": "Create an event without x-user-id",
+          "name": "Create an event without a bearer token",
           "method": "POST",
           "endpoint": "<<baseUrl>>/api/events",
           "params": [],
@@ -502,8 +502,8 @@
               "active": true
             },
             {
-              "key": "x-user-id",
-              "value": "<<organizerId>>",
+              "key": "Authorization",
+              "value": "Bearer <<organizerToken>>",
               "active": true
             }
           ],
@@ -531,8 +531,8 @@
               "active": true
             },
             {
-              "key": "x-user-id",
-              "value": "<<organizerId>>",
+              "key": "Authorization",
+              "value": "Bearer <<organizerToken>>",
               "active": true
             }
           ],
@@ -560,8 +560,8 @@
               "active": true
             },
             {
-              "key": "x-user-id",
-              "value": "<<attendeeId>>",
+              "key": "Authorization",
+              "value": "Bearer <<attendeeToken>>",
               "active": true
             }
           ],
@@ -589,8 +589,8 @@
               "active": true
             },
             {
-              "key": "x-user-id",
-              "value": "<<organizerId>>",
+              "key": "Authorization",
+              "value": "Bearer <<organizerToken>>",
               "active": true
             }
           ],
@@ -618,8 +618,8 @@
               "active": true
             },
             {
-              "key": "x-user-id",
-              "value": "<<attendeeId>>",
+              "key": "Authorization",
+              "value": "Bearer <<attendeeToken>>",
               "active": true
             }
           ],
@@ -647,8 +647,8 @@
               "active": true
             },
             {
-              "key": "x-user-id",
-              "value": "<<attendeeId>>",
+              "key": "Authorization",
+              "value": "Bearer <<attendeeToken>>",
               "active": true
             }
           ],
@@ -676,8 +676,8 @@
               "active": true
             },
             {
-              "key": "x-user-id",
-              "value": "<<otherAttendeeId>>",
+              "key": "Authorization",
+              "value": "Bearer <<otherAttendeeToken>>",
               "active": true
             }
           ],

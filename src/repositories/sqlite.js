@@ -6,6 +6,7 @@
 // The statements are prepared once, when the repository is created.
 
 import { openDatabase } from '../db/connection.js';
+import { DomainError } from '../domain/errors.js';
 
 // Rows use snake_case columns; the rest of the app uses camelCase objects.
 // Empty optional columns (NULL) are left out, the same as in memory.js.
@@ -51,9 +52,27 @@ const toBooking = (row) =>
     cancelledAt: row.cancelled_at,
   });
 
+const toUser = (row) =>
+  row && {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    passwordHash: row.password_hash,
+    role: row.role,
+    createdAt: row.created_at,
+  };
+
 export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
   const sql = {
     ensureUser: db.prepare('INSERT OR IGNORE INTO users (id) VALUES (?)'),
+
+    insertUser: db.prepare(
+      `INSERT INTO users (id, name, email, password_hash, role)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(email) DO NOTHING`,
+    ),
+    findUserByEmail: db.prepare('SELECT * FROM users WHERE email = ? COLLATE NOCASE'),
+    findUserById: db.prepare('SELECT * FROM users WHERE id = ?'),
 
     insertEvent: db.prepare(
       `INSERT INTO events (id, organizer_id, title, city, venue, starts_at, status)
@@ -91,6 +110,9 @@ export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ),
     findBookingByReference: db.prepare('SELECT * FROM bookings WHERE reference = ?'),
+    listBookingsByUser: db.prepare(
+      'SELECT * FROM bookings WHERE user_id = ? ORDER BY created_at DESC',
+    ),
     updateBooking: db.prepare(
       `UPDATE bookings SET status = ?, charge_id = ?, paid_at = ?, cancelled_at = ?
        WHERE reference = ?`,
@@ -102,6 +124,29 @@ export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
   const findBooking = (reference) => toBooking(sql.findBookingByReference.get(reference));
 
   return {
+
+    async insertUser(user) {
+      const result = sql.insertUser.run(
+        user.id,
+        user.name,
+        user.email,
+        user.passwordHash,
+        user.role,
+      );
+      if (result.changes !== 1) {
+        throw new DomainError('EMAIL_TAKEN', 'This email address is already registered');
+      }
+      return toUser(sql.findUserById.get(user.id));
+    },
+
+    async findUserByEmail(email) {
+      return toUser(sql.findUserByEmail.get(email));
+    },
+
+    async findUserById(id) {
+      return toUser(sql.findUserById.get(id));
+    },
+
     async insertEvent(event) {
       sql.ensureUser.run(event.organizerId);
       sql.insertEvent.run(
@@ -170,6 +215,9 @@ export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
     },
     async findBookingByReference(reference) {
       return findBooking(reference);
+    },
+    async listBookingsByUser(userId) {
+      return sql.listBookingsByUser.all(userId).map(toBooking);
     },
     async updateBooking(booking) {
       sql.updateBooking.run(

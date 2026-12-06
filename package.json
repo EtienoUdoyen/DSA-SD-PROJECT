@@ -8,8 +8,9 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "start": "npm --prefix eventui run build && node --env-file-if-exists=.env --disable-warning=ExperimentalWarning src/server.js",
     "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=spec",
+    "build:frontend": "npm --prefix eventui run build",
     "demo": "node scripts/demo.js",
     "benchmark": "node scripts/benchmark-lookup.js",
     "export:openapi": "node scripts/export-openapi.js",
