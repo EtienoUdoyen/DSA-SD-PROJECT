@@ -22,6 +22,15 @@ function runMigrations(db) {
   if (!userColumns.includes('password_hash')) {
     db.exec('ALTER TABLE users ADD COLUMN password_hash TEXT');
   }
+
+  const bookingColumns = db
+    .prepare('PRAGMA table_info(bookings)')
+    .all()
+    .map((column) => column.name);
+
+  if (!bookingColumns.includes('checked_in_at')) {
+    db.exec('ALTER TABLE bookings ADD COLUMN checked_in_at TEXT');
+  }
 }
 
 export function openDatabase(path = MEMORY) {

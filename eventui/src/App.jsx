@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import * as api from './api.js';
+import { renderQrDataUrl } from '../../public/js/qr.js';
 import { clearSession, getSession, saveSession } from './session.js';
 import './App.css';
 
@@ -30,6 +31,7 @@ function Header({ user, onSignOut }) {
         <a href="/">Events</a>
         {user?.role === 'attendee' && <a href="/tickets.html">My tickets</a>}
         {user?.role === 'organizer' && <a href="/organizer.html">Organizer</a>}
+        {user?.role === 'staff' && <a href="/checkin.html">Check-in</a>}
         {user ? (
           <button type="button" className="nav-button" onClick={onSignOut}>Sign out</button>
         ) : (
@@ -209,6 +211,9 @@ function EventPage({ user }) {
           <h2>{booking.status === 'paid' ? 'Ticket confirmed' : 'Checkout'}</h2>
           <p>Booking reference: {booking.reference}</p>
           <p>Total: {money(booking.amountCents)}</p>
+          {booking.status === 'paid' && (
+            <p><a href="/tickets.html">View QR code in My tickets →</a></p>
+          )}
           {booking.status === 'pending' && (
             <form onSubmit={(formEvent) => { formEvent.preventDefault(); pay(); }}>
               <label>Payment method
@@ -389,6 +394,22 @@ function TicketsPage() {
                   {event && <p>{event.title}</p>}
                   <p>{booking.quantity} ticket(s) · {money(booking.amountCents)}</p>
                   <p>Status: {booking.status}</p>
+                  {booking.status === 'paid' && booking.ticketToken && (
+                    <div className="stack">
+                      <img
+                        src={renderQrDataUrl(booking.ticketToken)}
+                        alt={`QR code for booking ${booking.reference}`}
+                        width="180"
+                        height="180"
+                      />
+                      <label>Ticket QR code token
+                        <input readOnly value={booking.ticketToken} aria-label={`Ticket token for ${booking.reference}`} />
+                      </label>
+                    </div>
+                  )}
+                  {booking.status === 'checked_in' && booking.checkedInAt && (
+                    <p>Checked in at: {new Date(booking.checkedInAt).toLocaleString()}</p>
+                  )}
                   {booking.status === 'refunded' && (
                     <p>Refunded: {money(booking.refundCents ?? 0)}</p>
                   )}
@@ -448,6 +469,71 @@ function TicketsPage() {
           )}
         </>
       )}
+    </main>
+  );
+}
+
+function CheckinPage() {
+  const [events, setEvents] = useState([]);
+  const [eventId, setEventId] = useState('');
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState(null);
+
+  useEffect(() => {
+    api.listEvents()
+      .then(({ events: list }) => setEvents(list ?? []))
+      .catch(() => {});
+  }, []);
+
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    setResult(null);
+    try {
+      const payload = { token: token.trim() };
+      if (eventId) payload.eventId = eventId;
+      const admitted = await api.checkIn(payload);
+      setResult(admitted);
+      setToken('');
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="narrow">
+      <h1>Staff ticket check-in</h1>
+      <PageMessage
+        error={error}
+        status={result ? `Admitted ${result.reference} (${result.quantity} ticket(s)) at ${new Date(result.checkedInAt).toLocaleString()}` : ''}
+      />
+      <form className="stack" onSubmit={submit}>
+        <label>Event (optional door filter)
+          <select value={eventId} onChange={(e) => setEventId(e.target.value)}>
+            <option value="">Any published event</option>
+            {events.map((ev) => (
+              <option key={ev.id} value={ev.id}>{ev.title} ({ev.city})</option>
+            ))}
+          </select>
+        </label>
+        <label>Ticket QR code token
+          <input
+            name="token"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            placeholder="Paste scanned QR token"
+            required
+          />
+        </label>
+        <button className="primary" disabled={busy}>
+          {busy ? 'Verifying…' : 'Scan & check in'}
+        </button>
+      </form>
     </main>
   );
 }
@@ -565,13 +651,16 @@ export default function App() {
   function authenticated(result) {
     saveSession(result);
     setUser(result.user);
-    location.href = result.user.role === 'organizer' ? '/organizer.html' : '/tickets.html';
+    if (result.user.role === 'organizer') location.href = '/organizer.html';
+    else if (result.user.role === 'staff') location.href = '/checkin.html';
+    else location.href = '/tickets.html';
   }
 
   let page;
   if (path === '/login.html') page = <AuthPage onAuthenticated={authenticated} />;
   else if (path === '/tickets.html') page = user?.role === 'attendee' ? <TicketsPage /> : <main><h1>Sign in as an attendee to see your tickets.</h1><a href="/login.html">Log in</a></main>;
   else if (path === '/organizer.html') page = user?.role === 'organizer' ? <OrganizerPage /> : <main><h1>Organizer access required.</h1><a href="/login.html">Log in</a></main>;
+  else if (path === '/checkin.html') page = user?.role === 'staff' ? <CheckinPage /> : <main><h1>Staff access required.</h1><a href="/login.html">Log in</a></main>;
   else if (path === '/event.html') page = <EventPage user={user} />;
   else page = <EventList />;
 
