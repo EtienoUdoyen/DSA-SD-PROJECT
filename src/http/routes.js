@@ -1,6 +1,7 @@
 import { requireUser, requireRole } from './guards.js';
 import { openApiDocument } from './openapi.js';
 import { registerAuthRoutes } from '../routes/auth.js';
+import { getClientIp } from '../lib/rateLimit.js';
 
 function toNumber(value) {
   return value === undefined || value === '' ? undefined : Number(value);
@@ -20,14 +21,14 @@ function searchCriteria(query) {
 
 export function registerApiRoutes(
   router,
-  { eventService, bookingService, authService, waitlistService },
+  { eventService, bookingService, authService, waitlistService, checkinService, loginLimiter, checkinLimiter },
 ) {
   router.get('/openapi.json', () => ({
     status: 200,
     body: openApiDocument,
   }));
 
-  registerAuthRoutes(router, { authService });
+  registerAuthRoutes(router, { authService, loginLimiter });
 
   router.post('/api/events', async ({ request, body }) => ({
     status: 201,
@@ -149,6 +150,15 @@ export function registerApiRoutes(
       params.id,
     ),
   }));
+
+  router.post('/api/checkin', async ({ request, body }) => {
+    requireRole(request, 'staff');
+    checkinLimiter?.check(`checkin:${getClientIp(request)}`);
+    return {
+      status: 200,
+      body: await checkinService.checkIn(body),
+    };
+  });
 
   return router;
 }

@@ -282,6 +282,33 @@ export const openApiDocument = {
         },
       },
     },
+    '/api/checkin': {
+      post: {
+        summary: 'Check in a paid ticket QR code (staff only)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['token'],
+                properties: {
+                  token: { type: 'string' },
+                  eventId: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Ticket checked in' },
+          400: { description: 'Invalid or forged QR token', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+          403: { description: 'Staff role required', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+          409: { description: 'Duplicate scan, wrong event, or invalid booking status', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+        },
+      },
+    },
     '/api/waitlist': {
       get: {
         tags: ['Waitlist'],

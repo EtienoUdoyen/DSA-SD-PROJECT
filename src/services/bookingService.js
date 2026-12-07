@@ -4,15 +4,13 @@ import { newId, referenceCode } from '../domain/ids.js';
 import { calculateRefund } from '../domain/refundPolicy.js';
 import { requireQuantity, requireText, soldOutError } from '../domain/validation.js';
 import { resolveClock } from '../lib/clock.js';
+import { signTicketToken } from '../lib/ticketToken.js';
 import { requireActor } from './eventService.js';
 import { createSeatService } from './seatService.js';
 
 export const DEFAULT_HOLD_MS = 10 * 60 * 1000;
 
-function toPublicBooking(booking) {
-  const { id, userId, chargeId, refundId, ...visible } = booking;
-  return visible;
-}
+
 
 export function createBookingService({
   repository,
@@ -23,6 +21,14 @@ export function createBookingService({
   holdMs = DEFAULT_HOLD_MS,
 }) {
   const activeClock = resolveClock({ clock, now });
+
+  function toPublicBooking(booking) {
+    const { id, userId, chargeId, refundId, ...visible } = booking;
+    if (visible.status === 'paid') {
+      visible.ticketToken = signTicketToken(visible.reference, activeClock.now());
+    }
+    return visible;
+  }
 
   async function getOwnBooking(actorId, reference) {
     const booking = await repository.findBookingByReference(

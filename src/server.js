@@ -4,10 +4,12 @@ import { Router } from './http/router.js';
 import { registerApiRoutes } from './http/routes.js';
 import { createMaintenanceJob } from './jobs/maintenance.js';
 import { createSystemClock } from './lib/clock.js';
+import { createRateLimiter } from './lib/rateLimit.js';
 import { createMockPaymentGateway } from './lib/mockPaymentGateway.js';
 import { createSqliteRepository } from './repositories/sqlite.js';
 import { createAuthService } from './services/authService.js';
 import { createBookingService } from './services/bookingService.js';
+import { createCheckinService } from './services/checkinService.js';
 import { createEventService } from './services/eventService.js';
 import { createSeatService } from './services/seatService.js';
 import { createWaitlistService } from './services/waitlistService.js';
@@ -19,6 +21,7 @@ export function createTicketingServer({
   clock = createSystemClock(),
   holdMs,
   offerMs,
+  rateLimit = {},
 } = {}) {
   const seatService = createSeatService({ repository });
   const eventService = createEventService({ repository });
@@ -38,6 +41,17 @@ export function createTicketingServer({
   seatService.setOnSeatsFreed((tierId) => waitlistService.offerNext(tierId));
 
   const authService = createAuthService({ repository });
+  const checkinService = createCheckinService({ repository, clock });
+  const loginLimiter = createRateLimiter({
+    maxAttempts: rateLimit.loginMax ?? 10,
+    windowMs: rateLimit.windowMs ?? 60_000,
+    clock,
+  });
+  const checkinLimiter = createRateLimiter({
+    maxAttempts: rateLimit.checkinMax ?? 30,
+    windowMs: rateLimit.windowMs ?? 60_000,
+    clock,
+  });
   const maintenanceJob = createMaintenanceJob({ bookingService, waitlistService });
 
   const router = registerApiRoutes(new Router(), {
@@ -45,6 +59,9 @@ export function createTicketingServer({
     bookingService,
     authService,
     waitlistService,
+    checkinService,
+    loginLimiter,
+    checkinLimiter,
   });
 
   const server = createAppServer({ router });

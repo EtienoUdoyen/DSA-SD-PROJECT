@@ -1,3 +1,4 @@
+process.env.TICKET_SECRET ||= 'test-ticket-hmac-secret-at-least-32-chars';
 process.env.JWT_SECRET ||= 'test-secret-key-at-least-32-characters-long';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';

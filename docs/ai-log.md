@@ -103,3 +103,12 @@ Rule I was unsure about: The prompt didn’t specify how long seats are held, so
 - **What was wrong (or "nothing"), and what I changed:**
   1. `test/api.test.js` still had the Build 4 placeholder assertion expecting `INVALID_STATE` when cancelling a paid booking, and its default event start date (`2026-12-05`) was in the past relative to December 7, 2026 (triggering `EVENT_STARTED`). Updated that test to verify paid refunds (`200`, `refunded`) and double-cancel rejection (`INVALID_TRANSITION`).
   2. When a waitlist offer expires during `maintenance.run()`, the freed seat must immediately re-reserve and transition to the next person in FIFO order without leaving a window where an outside buyer can grab it; handled this inside `expireSingleOffer` via `offerNext`.
+
+## Build 9
+
+### Prompt 1: Build 9 prompt (docs/build-9.md)
+- **What I asked:** Implement HMAC-SHA256 signed QR ticket tokens (`src/lib/ticketToken.js`), QR rendering on `tickets.html` via `public/js/qr.js`, atomic staff check-in (`src/services/checkinService.js`, `POST /api/checkin`, `public/checkin.html`), security headers (`src/http/securityHeaders.js`), per-IP rate limiting (`src/lib/rateLimit.js`), GitHub Actions CI (`.github/workflows/ci.yml`), `docs/security-checklist.md`, and Build 9 tests (`test/build9.test.js`).
+- **What came back:** Created `ticketToken.js`, `checkinService.js`, `securityHeaders.js`, `rateLimit.js`, `public/js/qr.js`, `public/checkin.html`, `.github/workflows/ci.yml`, `docs/security-checklist.md`, `.env.example`, and `test/build9.test.js`, and wired atomic `UPDATE ... WHERE reference = ? AND status = 'paid'` transitions into `sqlite.js` and `memory.js`.
+- **What was wrong (or "nothing"), and what I changed:**
+  1. `src/repositories/sqlite.js` originally performed a `SELECT` before `UPDATE` inside `transitionBooking`, which could allow race conditions under concurrent check-in scans, and the `bookings` table lacked a `checked_in_at` column. Added `checked_in_at` to `schema.sql` and `connection.js` migrations, and implemented `checkInBooking` as a single atomic `UPDATE bookings SET status = 'checked_in', checked_in_at = ? WHERE reference = ? AND status = 'paid'` checking `result.changes === 1`.
+  2. `package.json`'s `npm test` script runs `node --test` without `--env-file-if-exists=.env`, which would fail when `TICKET_SECRET` is enforced with no default in production code. Added `TICKET_SECRET` in `.github/workflows/ci.yml` and test setup while keeping `getTicketSecret()` strictly default-free in production.

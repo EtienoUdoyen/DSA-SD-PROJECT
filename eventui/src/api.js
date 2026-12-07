@@ -50,3 +50,5 @@ export const joinWaitlist = (body) => request('/api/waitlist', { method: 'POST',
 export const listWaitlist = () => request('/api/waitlist');
 export const acceptWaitlistOffer = (id) =>
   request(`/api/waitlist/${encodeURIComponent(id)}/accept`, { method: 'POST' });
+
+export const checkIn = (body) => request('/api/checkin', { method: 'POST', body });

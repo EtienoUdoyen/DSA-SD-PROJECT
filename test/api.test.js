@@ -1,3 +1,4 @@
+process.env.TICKET_SECRET ||= 'test-ticket-hmac-secret-at-least-32-chars';
 
 import { after, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
