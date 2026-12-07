@@ -1,20 +1,13 @@
 import { DomainError } from '../domain/errors.js';
 
-// Build 4: a repository that keeps everything in memory.
-// It only reads and writes. Every rule lives in the services.
-// Build 5 adds src/repositories/sqlite.js with the same async methods. The
-// server uses SQLite; this one stays for fast tests and comparison.
-//
-// Records are copied in and out, so a caller can never change stored data by
-// editing an object it was handed. That is how a real database behaves too.
-
 const copy = (record) => (record === undefined ? undefined : structuredClone(record));
 
 export function createMemoryRepository() {
-  const events = new Map(); // eventId -> event
-  const tiers = new Map(); // tierId -> tier
-  const bookings = new Map(); // reference -> booking  (O(1) lookup by reference)
-  const users = new Map(); // userId -> user
+  const events = new Map();
+  const tiers = new Map();
+  const bookings = new Map();
+  const users = new Map();
+  const waitlist = new Map();
 
   const copyUser = (user) => {
     if (!user) return undefined;
@@ -67,9 +60,6 @@ export function createMemoryRepository() {
       return [...tiers.values()].filter((tier) => tier.eventId === eventId).map(copy);
     },
 
-    // The same contract as sqlite.js: check and take the seats in one step.
-    // There is no `await` between the check and the change, and JavaScript
-    // runs one piece of code at a time, so no other request can get in between.
     async reserveSeats(tierId, quantity) {
       const tier = tiers.get(tierId);
       if (!tier || tier.sold + quantity > tier.capacity) return false;
@@ -95,9 +85,61 @@ export function createMemoryRepository() {
         .filter((booking) => booking.userId === userId)
         .map(copy);
     },
+    async listPendingBookings() {
+      return [...bookings.values()]
+        .filter((booking) => booking.status === 'pending')
+        .map(copy);
+    },
     async updateBooking(booking) {
       bookings.set(booking.reference, copy(booking));
       return copy(booking);
+    },
+    async transitionBooking(reference, expectedStatus, updates) {
+      const current = bookings.get(reference);
+      if (!current || current.status !== expectedStatus) return undefined;
+      const updated = { ...current, ...updates };
+      bookings.set(reference, copy(updated));
+      return copy(updated);
+    },
+
+    async insertWaitlistEntry(entry) {
+      waitlist.set(entry.id, copy(entry));
+      return copy(entry);
+    },
+    async findWaitlistEntryById(id) {
+      return copy(waitlist.get(id));
+    },
+    async findActiveWaitlistEntry(tierId, userId) {
+      return copy(
+        [...waitlist.values()].find(
+          (e) => e.tierId === tierId && e.userId === userId && (e.status === 'waiting' || e.status === 'offered'),
+        ),
+      );
+    },
+    async listWaitlistByUser(userId) {
+      return [...waitlist.values()]
+        .filter((e) => e.userId === userId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map(copy);
+    },
+    async findNextWaitingEntry(tierId) {
+      return copy(
+        [...waitlist.values()]
+          .filter((e) => e.tierId === tierId && e.status === 'waiting')
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0],
+      );
+    },
+    async listExpiredOffers(nowIso) {
+      return [...waitlist.values()]
+        .filter((e) => e.status === 'offered' && e.offerExpiresAt <= nowIso)
+        .map(copy);
+    },
+    async transitionWaitlistEntry(id, expectedStatus, updates) {
+      const current = waitlist.get(id);
+      if (!current || current.status !== expectedStatus) return undefined;
+      const updated = { ...current, ...updates };
+      waitlist.set(id, copy(updated));
+      return copy(updated);
     },
 
     close() {},
