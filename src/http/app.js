@@ -21,8 +21,6 @@ const CONTENT_TYPES = {
   '.webp': 'image/webp',
 };
 
-// The one place where an error code becomes an HTTP status.
-// Any DomainError code not listed here is a 400.
 const STATUS_BY_CODE = {
   VALIDATION: 400,
   INVALID_JSON: 400,
@@ -36,6 +34,11 @@ const STATUS_BY_CODE = {
   SOLD_OUT: 409,
   INVALID_STATE: 409,
   INVALID_TRANSITION: 409,
+  EVENT_STARTED: 409,
+  BOOKING_EXPIRED: 409,
+  NOT_SOLD_OUT: 409,
+  ALREADY_ON_WAITLIST: 409,
+  OFFER_EXPIRED: 409,
 };
 
 function sendJson(response, status, body) {
@@ -72,7 +75,6 @@ async function servePublicFile(response, pathname, publicDirectory, method) {
   }
 
   const root = resolve(publicDirectory);
-  // "/" is index.html, and a path with no extension is an .html page: /docs -> docs.html.
   const filePath = decodedPath === '/' ? '/index.html' : extname(decodedPath) ? decodedPath : `${decodedPath}.html`;
   const requestedPath = resolve(root, `.${filePath}`);
   const relativePath = relative(root, requestedPath);

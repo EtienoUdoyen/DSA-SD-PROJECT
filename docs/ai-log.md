@@ -94,3 +94,12 @@ Files changed were six inluding public/index.html, public/js/api.js, public/js/m
 The mock event list returned full event details rather than the real API’s summary shape; mock booking metadata and some validation/payment behavior also differed from the API. I aligned those responses and behaviors, added deterministic sort tie-breaking, adjusted the maximum-price input for cent precision, and added mock API tests. All 149 tests passed, and I verified the booking and retry flows in the browser.
 
 Rule I was unsure about: The prompt didn’t specify how long seats are held, so I used a 10-minute mock countdown.
+
+## Build 8
+
+### Prompt 1: Build 8 prompt (docs/build-8.md)
+- **What I asked:** Implement a controllable clock (`src/lib/clock.js`), pure refund calculation (`src/domain/refundPolicy.js`), atomic compare-and-set cancellation with mock gateway refunds, seat release hooks (`src/services/seatService.js`), FIFO waitlist with timed offers (`src/services/waitlistService.js`), scheduled/direct expiry job (`src/jobs/maintenance.js`), UI refund previews/waitlist buttons/countdowns, and full unit/integration tests.
+- **What came back:** Added `clock.js`, `refundPolicy.js`, `seatService.js`, `waitlistService.js`, `maintenance.js`, database columns/tables in `schema.sql`, repository compare-and-set transitions in both `memory.js` and `sqlite.js`, waitlist endpoints in `routes.js` and `openapi.js`, React UI updates in `eventui/`, and `test/build8.test.js`.
+- **What was wrong (or "nothing"), and what I changed:**
+  1. `test/api.test.js` still had the Build 4 placeholder assertion expecting `INVALID_STATE` when cancelling a paid booking, and its default event start date (`2026-12-05`) was in the past relative to December 7, 2026 (triggering `EVENT_STARTED`). Updated that test to verify paid refunds (`200`, `refunded`) and double-cancel rejection (`INVALID_TRANSITION`).
+  2. When a waitlist offer expires during `maintenance.run()`, the freed seat must immediately re-reserve and transition to the next person in FIFO order without leaving a window where an outside buyer can grab it; handled this inside `expireSingleOffer` via `offerNext`.

@@ -1,8 +1,3 @@
-// The API description in OpenAPI 3.1 format, served at GET /openapi.json.
-// public/docs.html turns it into the readable docs at /docs.html.
-// When you add or change a route in routes.js, change it here too:
-// test/openapi.test.js fails if a documented route does not exist.
-
 const json = (schema) => ({ content: { 'application/json': { schema } } });
 const ref = (name) => ({ $ref: `#/components/schemas/${name}` });
 
@@ -21,6 +16,13 @@ const referenceParam = {
   description: 'Booking reference, for example `A4WMMBBT`',
   schema: { type: 'string' },
 };
+const waitlistIdParam = {
+  name: 'id',
+  in: 'path',
+  required: true,
+  description: 'Waitlist entry id',
+  schema: { type: 'string' },
+};
 
 const errors = {
   validation: errorResponse('The input is missing or wrong.', ['VALIDATION', 'INVALID_JSON']),
@@ -33,11 +35,9 @@ export const openApiDocument = {
   openapi: '3.1.0',
   info: {
     title: 'Event Ticketing API',
-    version: '0.7.0',
+    version: '0.8.0',
     description: [
-      'The Build 7 API: authenticate users, create events and ticket tiers, publish them, search, book and pay with a mock card.',
-      '',
-      'Since Build 5, data is stored in **SQLite** (`data/ticketing.db`) and survives a restart. When many people book the last seats at the same moment, exactly enough of them succeed and the rest get `SOLD_OUT`.',
+      'The Build 8 API: authenticate users, create and publish events, search, book, pay, cancel with time-based refunds, expire unpaid holds, and join waitlists with timed offers.',
       '',
       '**Authentication.** Sign up or log in, then send `Authorization: Bearer <token>` on protected calls.',
       '',
@@ -50,7 +50,8 @@ export const openApiDocument = {
   tags: [
     { name: 'Authentication', description: 'Sign up, log in and view the current user.' },
     { name: 'Events', description: 'Organizers create and publish events. Anyone can search published ones.' },
-    { name: 'Bookings', description: 'Attendees book, pay and cancel. Only the person who made a booking can see or change it.' },
+    { name: 'Bookings', description: 'Attendees book, pay, cancel and receive refunds.' },
+    { name: 'Waitlist', description: 'Attendees join waitlists for sold-out tiers and accept timed offers.' },
     { name: 'System' },
   ],
   paths: {
@@ -60,10 +61,7 @@ export const openApiDocument = {
         summary: 'Create an account',
         operationId: 'signup',
         security: anyone,
-        requestBody: {
-          required: true,
-          ...json(ref('Signup')),
-        },
+        requestBody: { required: true, ...json(ref('Signup')) },
         responses: {
           201: { description: 'The new user and signed token.', ...json(ref('AuthResult')) },
           400: errors.validation,
@@ -77,10 +75,7 @@ export const openApiDocument = {
         summary: 'Log in',
         operationId: 'login',
         security: anyone,
-        requestBody: {
-          required: true,
-          ...json(ref('Login')),
-        },
+        requestBody: { required: true, ...json(ref('Login')) },
         responses: {
           200: { description: 'The user and signed token.', ...json(ref('AuthResult')) },
           400: errors.validation,
@@ -113,7 +108,6 @@ export const openApiDocument = {
       post: {
         tags: ['Events'],
         summary: 'Create an event',
-        description: 'Creates a **draft** event owned by the caller. Drafts are not on the public list. (S02)',
         operationId: 'createEvent',
         security: asUser,
         requestBody: { required: true, ...json(ref('NewEvent')) },
@@ -126,31 +120,20 @@ export const openApiDocument = {
       get: {
         tags: ['Events'],
         summary: 'Search published events',
-        description: 'Search, filter and sort **published** events. Every parameter is optional. (S05)',
         operationId: 'searchEvents',
         security: anyone,
         parameters: [
-          { name: 'q', in: 'query', description: 'Text in the title or venue, ignoring case.', schema: { type: 'string' } },
-          { name: 'city', in: 'query', description: 'Exact city, ignoring case.', schema: { type: 'string' }, example: 'lagos' },
-          { name: 'from', in: 'query', description: 'Earliest start, inclusive.', schema: { type: 'string', format: 'date' } },
-          {
-            name: 'to',
-            in: 'query',
-            description: 'Latest start, inclusive. A date-only value includes the whole day.',
-            schema: { type: 'string', format: 'date' },
-          },
-          {
-            name: 'maxPriceCents',
-            in: 'query',
-            description: 'Cheapest tier must cost at most this. Events with no tiers are left out.',
-            schema: { type: 'integer', minimum: 0 },
-          },
-          { name: 'onlyAvailable', in: 'query', description: 'Only events with seats left.', schema: { type: 'boolean' } },
+          { name: 'q', in: 'query', schema: { type: 'string' } },
+          { name: 'city', in: 'query', schema: { type: 'string' } },
+          { name: 'from', in: 'query', schema: { type: 'string', format: 'date' } },
+          { name: 'to', in: 'query', schema: { type: 'string', format: 'date' } },
+          { name: 'maxPriceCents', in: 'query', schema: { type: 'integer', minimum: 0 } },
+          { name: 'onlyAvailable', in: 'query', schema: { type: 'boolean' } },
           { name: 'sort', in: 'query', schema: { type: 'string', enum: ['date', 'price', 'availability'], default: 'date' } },
         ],
         responses: {
           200: {
-            description: 'Matching events. Ties are broken by title, then id.',
+            description: 'Matching events.',
             ...json({ type: 'object', properties: { events: { type: 'array', items: ref('EventSummary') } } }),
           },
           400: errors.validation,
@@ -161,9 +144,7 @@ export const openApiDocument = {
       get: {
         tags: ['Events'],
         summary: 'View an event',
-        description: 'A published event, or your own draft. Includes each tier with its seats left.',
         operationId: 'getEvent',
-        // Anyone can view a published event; a token can reveal the caller's own draft.
         security: [{}, { BearerAuth: [] }],
         parameters: [eventIdParam],
         responses: { 200: { description: 'The event and its tiers.', ...json(ref('EventDetail')) }, 404: errors.notFound },
@@ -173,13 +154,12 @@ export const openApiDocument = {
       post: {
         tags: ['Events'],
         summary: 'Add a ticket tier',
-        description: 'Only the organizer of the event can add tiers. (S03)',
         operationId: 'addTier',
         security: asUser,
         parameters: [eventIdParam],
         requestBody: { required: true, ...json(ref('NewTier')) },
         responses: {
-          201: { description: 'The new tier, with 0 sold.', ...json(ref('Tier')) },
+          201: { description: 'The new tier.', ...json(ref('Tier')) },
           400: errors.validation,
           401: errors.unauthenticated,
           403: errors.forbidden,
@@ -191,7 +171,6 @@ export const openApiDocument = {
       post: {
         tags: ['Events'],
         summary: 'Publish an event',
-        description: 'Puts the event on the public list. It needs at least one tier. (S04)',
         operationId: 'publishEvent',
         security: asUser,
         parameters: [eventIdParam],
@@ -208,7 +187,6 @@ export const openApiDocument = {
       post: {
         tags: ['Events'],
         summary: 'Unpublish an event',
-        description: 'Takes the event off the public list and makes it a draft again. (S04)',
         operationId: 'unpublishEvent',
         security: asUser,
         parameters: [eventIdParam],
@@ -235,7 +213,6 @@ export const openApiDocument = {
       post: {
         tags: ['Bookings'],
         summary: 'Book tickets',
-        description: 'Holds seats in a tier of a published event. The booking starts as `pending`. (S06)',
         operationId: 'book',
         security: asUser,
         requestBody: { required: true, ...json(ref('NewBooking')) },
@@ -267,14 +244,6 @@ export const openApiDocument = {
       post: {
         tags: ['Bookings'],
         summary: 'Pay for a booking (mock)',
-        description: [
-          'Pays a `pending` booking with a mock payment token. No card number is ever sent. (S07)',
-          '',
-          '- `tok_success` pays.',
-          '- `tok_declined` is declined: you get `402 PAYMENT_DECLINED`, the booking stays pending, and you can try again.',
-          '',
-          'Paying a paid or cancelled booking is refused with `INVALID_TRANSITION`, and the card is never charged twice.',
-        ].join('\n'),
         operationId: 'pay',
         security: asUser,
         parameters: [referenceParam],
@@ -293,24 +262,75 @@ export const openApiDocument = {
           402: errorResponse('The mock card was declined.', ['PAYMENT_DECLINED']),
           403: errors.forbidden,
           404: errors.notFound,
-          409: errorResponse('The booking is already paid or cancelled.', ['INVALID_TRANSITION']),
+          409: errorResponse('The booking is already paid, cancelled, or expired.', ['INVALID_TRANSITION', 'BOOKING_EXPIRED']),
         },
       },
     },
     '/api/bookings/{reference}/cancel': {
       post: {
         tags: ['Bookings'],
-        summary: 'Cancel an unpaid booking',
-        description: 'Cancels a `pending` booking and gives its seats back. Paid bookings need a refund, which arrives in Build 8.',
+        summary: 'Cancel a booking (with policy-based refund if paid)',
         operationId: 'cancel',
         security: asUser,
         parameters: [referenceParam],
         responses: {
-          200: { description: 'The booking, now cancelled.', ...json(ref('Booking')) },
+          200: { description: 'The cancelled or refunded booking.', ...json(ref('Booking')) },
           401: errors.unauthenticated,
           403: errors.forbidden,
           404: errors.notFound,
-          409: errorResponse('The booking is paid or already cancelled.', ['INVALID_STATE', 'INVALID_TRANSITION']),
+          409: errorResponse('Cannot cancel this booking.', ['INVALID_STATE', 'INVALID_TRANSITION', 'EVENT_STARTED']),
+        },
+      },
+    },
+    '/api/waitlist': {
+      get: {
+        tags: ['Waitlist'],
+        summary: 'List my waitlist entries',
+        operationId: 'listWaitlist',
+        security: asUser,
+        responses: {
+          200: { description: 'The attendee’s waitlist entries.', ...json({ type: 'object', properties: { entries: { type: 'array', items: ref('WaitlistEntry') } } }) },
+          401: errors.unauthenticated,
+          403: errors.forbidden,
+        },
+      },
+      post: {
+        tags: ['Waitlist'],
+        summary: 'Join waitlist for a sold-out tier',
+        operationId: 'joinWaitlist',
+        security: asUser,
+        requestBody: { required: true, ...json(ref('NewWaitlistEntry')) },
+        responses: {
+          201: { description: 'The new waitlist entry.', ...json(ref('WaitlistEntry')) },
+          400: errors.validation,
+          401: errors.unauthenticated,
+          404: errors.notFound,
+          409: errorResponse('Seats are available or user is already on the waitlist.', ['NOT_SOLD_OUT', 'ALREADY_ON_WAITLIST', 'INVALID_STATE']),
+        },
+      },
+    },
+    '/api/waitlist/{id}/accept': {
+      post: {
+        tags: ['Waitlist'],
+        summary: 'Accept a waitlist seat offer',
+        operationId: 'acceptWaitlistOffer',
+        security: asUser,
+        parameters: [waitlistIdParam],
+        responses: {
+          201: {
+            description: 'The accepted waitlist entry and resulting pending booking.',
+            ...json({
+              type: 'object',
+              properties: {
+                entry: ref('WaitlistEntry'),
+                booking: ref('Booking'),
+              },
+            }),
+          },
+          401: errors.unauthenticated,
+          403: errors.forbidden,
+          404: errors.notFound,
+          409: errorResponse('The waitlist offer has expired or is not active.', ['OFFER_EXPIRED', 'INVALID_STATE']),
         },
       },
     },
@@ -393,8 +413,8 @@ export const openApiDocument = {
           startsAt: { type: 'string', format: 'date-time' },
           status: { type: 'string', enum: ['draft', 'published'] },
           tierCount: { type: 'integer' },
-          minPriceCents: { type: ['integer', 'null'], description: 'Price of the cheapest tier, or null with no tiers.' },
-          seatsLeft: { type: 'integer', description: 'Seats left across all tiers.' },
+          minPriceCents: { type: ['integer', 'null'] },
+          seatsLeft: { type: 'integer' },
         },
       },
       EventDetail: {
@@ -439,11 +459,35 @@ export const openApiDocument = {
           eventId: { type: 'string' },
           tierId: { type: 'string' },
           quantity: { type: 'integer' },
-          amountCents: { type: 'integer', description: 'Tier price times quantity.' },
+          amountCents: { type: 'integer' },
           status: { type: 'string', enum: ['pending', 'paid', 'cancelled', 'refunded', 'checked_in'] },
           createdAt: { type: 'string', format: 'date-time' },
+          holdUntil: { type: 'string', format: 'date-time' },
           paidAt: { type: 'string', format: 'date-time' },
           cancelledAt: { type: 'string', format: 'date-time' },
+          refundCents: { type: 'integer' },
+        },
+      },
+      NewWaitlistEntry: {
+        type: 'object',
+        required: ['tierId'],
+        properties: {
+          tierId: { type: 'string' },
+          quantity: { type: 'integer', minimum: 1, maximum: 10, default: 1 },
+        },
+      },
+      WaitlistEntry: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          tierId: { type: 'string' },
+          eventId: { type: 'string' },
+          userId: { type: 'string' },
+          quantity: { type: 'integer' },
+          status: { type: 'string', enum: ['waiting', 'offered', 'accepted', 'expired', 'cancelled'] },
+          createdAt: { type: 'string', format: 'date-time' },
+          offeredAt: { type: 'string', format: 'date-time' },
+          offerExpiresAt: { type: 'string', format: 'date-time' },
         },
       },
     },

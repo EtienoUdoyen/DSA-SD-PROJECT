@@ -1,4 +1,3 @@
-
 import { requireUser, requireRole } from './guards.js';
 import { openApiDocument } from './openapi.js';
 import { registerAuthRoutes } from '../routes/auth.js';
@@ -21,7 +20,7 @@ function searchCriteria(query) {
 
 export function registerApiRoutes(
   router,
-  { eventService, bookingService, authService },
+  { eventService, bookingService, authService, waitlistService },
 ) {
   router.get('/openapi.json', () => ({
     status: 200,
@@ -30,9 +29,6 @@ export function registerApiRoutes(
 
   registerAuthRoutes(router, { authService });
 
-  // Event routes
-
-  // Only organizers can create events.
   router.post('/api/events', async ({ request, body }) => ({
     status: 201,
     body: await eventService.createEvent(
@@ -41,7 +37,6 @@ export function registerApiRoutes(
     ),
   }));
 
-  // Public event search.
   router.get('/api/events', async ({ query }) => ({
     status: 200,
     body: {
@@ -52,8 +47,6 @@ export function registerApiRoutes(
     },
   }));
 
-  // Published events are public.
-  // An authenticated organizer can also view their own draft.
   router.get('/api/events/:id', async ({ request, params }) => {
     const actorId = request.headers.authorization
       ? requireUser(request).id
@@ -65,7 +58,6 @@ export function registerApiRoutes(
     };
   });
 
-  // Only organizers can manage ticket tiers.
   router.post('/api/events/:id/tiers', async ({ request, params, body }) => ({
     status: 201,
     body: await eventService.addTier(
@@ -91,7 +83,6 @@ export function registerApiRoutes(
     ),
   }));
 
-  // Booking routes: attendees only.
   router.post('/api/bookings', async ({ request, body }) => ({
     status: 201,
     body: await bookingService.book(
@@ -131,6 +122,31 @@ export function registerApiRoutes(
     body: await bookingService.cancel(
       requireRole(request, 'attendee').id,
       params.reference,
+    ),
+  }));
+
+  router.get('/api/waitlist', async ({ request }) => ({
+    status: 200,
+    body: {
+      entries: await waitlistService.listForUser(
+        requireRole(request, 'attendee').id,
+      ),
+    },
+  }));
+
+  router.post('/api/waitlist', async ({ request, body }) => ({
+    status: 201,
+    body: await waitlistService.join(
+      requireRole(request, 'attendee').id,
+      body,
+    ),
+  }));
+
+  router.post('/api/waitlist/:id/accept', async ({ request, params }) => ({
+    status: 201,
+    body: await waitlistService.accept(
+      requireRole(request, 'attendee').id,
+      params.id,
     ),
   }));
 

@@ -1012,24 +1012,24 @@ for (const [name, makeRepository] of Object.entries(REPOSITORIES)) {
         );
       });
 
-      it('refuses to cancel a paid booking for now, and a booking twice', async () => {
-        const { tier } = await publishedEventWithTier({
-          capacity: 3,
-        });
+      it('refunds a paid booking and refuses cancelling a booking twice', async () => {
+        const { tier } = await publishedEventWithTier(
+          { capacity: 3 },
+          { startsAt: '2027-12-05T17:00:00Z' },
+        );
 
         const paid = (await book(ADA, tier.id, 1)).body;
 
         await pay(ADA, paid.reference);
 
-        assertError(
-          await call(
-            'POST',
-            `/api/bookings/${paid.reference}/cancel`,
-            { user: ADA },
-          ),
-          409,
-          'INVALID_STATE',
+        const refunded = await call(
+          'POST',
+          `/api/bookings/${paid.reference}/cancel`,
+          { user: ADA },
         );
+        assert.equal(refunded.status, 200);
+        assert.equal(refunded.body.status, 'refunded');
+        assert.equal(refunded.body.refundCents, 500000);
 
         const pending = (await book(ADA, tier.id, 1)).body;
 

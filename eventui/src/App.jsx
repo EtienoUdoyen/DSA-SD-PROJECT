@@ -3,6 +3,25 @@ import * as api from './api.js';
 import { clearSession, getSession, saveSession } from './session.js';
 import './App.css';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function previewRefundCents(booking, event) {
+  if (!booking || booking.status !== 'paid') return 0;
+  if (!event?.startsAt) return booking.amountCents;
+  const msBeforeStart = new Date(event.startsAt).getTime() - Date.now();
+  if (msBeforeStart <= 0) return 0;
+  if (msBeforeStart >= 7 * DAY_MS) return booking.amountCents;
+  if (msBeforeStart >= 2 * DAY_MS) return Math.floor(booking.amountCents * 0.5);
+  return 0;
+}
+
+function formatCountdown(msRemaining) {
+  const totalSeconds = Math.max(0, Math.ceil(msRemaining / 1000));
+  const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+  const seconds = String(totalSeconds % 60).padStart(2, '0');
+  return `${minutes}:${seconds}`;
+}
+
 function Header({ user, onSignOut }) {
   return (
     <header className="site-header">
@@ -111,6 +130,7 @@ function EventPage({ user }) {
   const [event, setEvent] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [quantity, setQuantity] = useState('1');
   const [booking, setBooking] = useState(null);
   const [paymentToken, setPaymentToken] = useState('tok_success');
@@ -135,8 +155,27 @@ function EventPage({ user }) {
     }
     setBusy(true);
     setError('');
+    setNotice('');
     try {
       setBooking(await api.createBooking({ tierId, quantity: Number(quantity) }));
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function joinWaitlist(tierId) {
+    if (user?.role !== 'attendee') {
+      setError(user ? 'Only attendees can join the waitlist.' : 'Log in as an attendee to join the waitlist.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api.joinWaitlist({ tierId, quantity: Number(quantity) });
+      setNotice('You have been added to the waitlist. Check My tickets for offers.');
     } catch (cause) {
       setError(cause.message);
     } finally {
@@ -164,7 +203,7 @@ function EventPage({ user }) {
       <h1>{event.title}</h1>
       <p>{event.city} · {event.venue}</p>
       <p>{new Date(event.startsAt).toLocaleString()}</p>
-      <PageMessage error={error} />
+      <PageMessage error={error} status={notice} />
       {booking ? (
         <section className="card">
           <h2>{booking.status === 'paid' ? 'Ticket confirmed' : 'Checkout'}</h2>
@@ -193,9 +232,15 @@ function EventPage({ user }) {
               <li className="card" key={tier.id}>
                 <h3>{tier.name}</h3>
                 <p>{money(tier.priceCents)} · {tier.seatsLeft} left</p>
-                <button className="primary" disabled={busy || tier.seatsLeft < 1} onClick={() => book(tier.id)}>
-                  {tier.seatsLeft < 1 ? 'Sold out' : 'Book tickets'}
-                </button>
+                {tier.seatsLeft < 1 ? (
+                  <button type="button" disabled={busy} onClick={() => joinWaitlist(tier.id)}>
+                    Join waitlist
+                  </button>
+                ) : (
+                  <button type="button" className="primary" disabled={busy} onClick={() => book(tier.id)}>
+                    Book tickets
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -256,14 +301,30 @@ function AuthPage({ onAuthenticated }) {
 
 function TicketsPage() {
   const [bookings, setBookings] = useState([]);
+  const [waitlistEntries, setWaitlistEntries] = useState([]);
+  const [eventsById, setEventsById] = useState({});
+  const [confirmingRef, setConfirmingRef] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   async function refresh() {
     setLoading(true);
     setError('');
     try {
-      setBookings((await api.listBookings()).bookings);
+      const [bookingsRes, waitlistRes, eventsRes] = await Promise.all([
+        api.listBookings(),
+        api.listWaitlist(),
+        api.listEvents(),
+      ]);
+      setBookings(bookingsRes.bookings ?? []);
+      setWaitlistEntries(waitlistRes.entries ?? []);
+      const map = {};
+      for (const ev of eventsRes.events ?? []) {
+        map[ev.id] = ev;
+      }
+      setEventsById(map);
     } catch (cause) {
       setError(cause.message);
     } finally {
@@ -271,12 +332,35 @@ function TicketsPage() {
     }
   }
 
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
-  async function cancel(reference) {
+  async function confirmCancel(reference) {
     setError('');
+    setNotice('');
     try {
-      await api.cancel(reference);
+      const updated = await api.cancel(reference);
+      setConfirmingRef('');
+      if (updated.status === 'refunded') {
+        setNotice(`Booking ${reference} cancelled. Refund issued: ${money(updated.refundCents ?? 0)}.`);
+      } else {
+        setNotice(`Booking ${reference} cancelled.`);
+      }
+      await refresh();
+    } catch (cause) {
+      setError(cause.message);
+    }
+  }
+
+  async function acceptOffer(entryId) {
+    setError('');
+    setNotice('');
+    try {
+      const { booking } = await api.acceptWaitlistOffer(entryId);
+      setNotice(`Offer accepted! Pending booking ${booking.reference} created.`);
       await refresh();
     } catch (cause) {
       setError(cause.message);
@@ -286,17 +370,84 @@ function TicketsPage() {
   return (
     <main>
       <h1>My tickets</h1>
-      <PageMessage status={loading ? 'Loading your bookings…' : bookings.length ? '' : 'You have no bookings yet.'} error={error} />
-      {!loading && <ul className="event-list">
-        {bookings.map((booking) => (
-          <li className="card" key={booking.reference}>
-            <h2>{booking.reference}</h2>
-            <p>{booking.quantity} ticket(s) · {money(booking.amountCents)}</p>
-            <p>Status: {booking.status}</p>
-            {booking.status === 'pending' && <button onClick={() => cancel(booking.reference)}>Cancel booking</button>}
-          </li>
-        ))}
-      </ul>}
+      <PageMessage
+        status={notice || (loading ? 'Loading your bookings…' : bookings.length ? '' : 'You have no bookings yet.')}
+        error={error}
+      />
+      {!loading && (
+        <>
+          <ul className="event-list">
+            {bookings.map((booking) => {
+              const event = eventsById[booking.eventId];
+              const canCancel = booking.status === 'pending' || booking.status === 'paid';
+              const refundPreview = previewRefundCents(booking, event);
+              const isConfirming = confirmingRef === booking.reference;
+
+              return (
+                <li className="card" key={booking.reference}>
+                  <h2>{booking.reference}</h2>
+                  {event && <p>{event.title}</p>}
+                  <p>{booking.quantity} ticket(s) · {money(booking.amountCents)}</p>
+                  <p>Status: {booking.status}</p>
+                  {booking.status === 'refunded' && (
+                    <p>Refunded: {money(booking.refundCents ?? 0)}</p>
+                  )}
+                  {canCancel && !isConfirming && (
+                    <button type="button" onClick={() => setConfirmingRef(booking.reference)}>
+                      Cancel booking
+                    </button>
+                  )}
+                  {canCancel && isConfirming && (
+                    <div className="stack">
+                      <p>
+                        {booking.status === 'paid'
+                          ? `Refund amount if you cancel now: ${money(refundPreview)}.`
+                          : 'Cancel this unpaid booking? Refund amount: ₦0.'}
+                      </p>
+                      <button type="button" className="primary" onClick={() => confirmCancel(booking.reference)}>
+                        Confirm cancel
+                      </button>
+                      <button type="button" onClick={() => setConfirmingRef('')}>
+                        Keep booking
+                      </button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+
+          {waitlistEntries.length > 0 && (
+            <section>
+              <h2>My waitlist</h2>
+              <ul className="event-list">
+                {waitlistEntries.map((entry) => {
+                  const event = eventsById[entry.eventId];
+                  const msLeft = entry.offerExpiresAt
+                    ? new Date(entry.offerExpiresAt).getTime() - nowMs
+                    : 0;
+                  const offerActive = entry.status === 'offered' && msLeft > 0;
+
+                  return (
+                    <li className="card" key={entry.id}>
+                      <h3>{event ? event.title : entry.tierId}</h3>
+                      <p>{entry.quantity} ticket(s) · Status: {entry.status}</p>
+                      {offerActive && (
+                        <>
+                          <p role="timer">Offer expires in {formatCountdown(msLeft)}</p>
+                          <button type="button" className="primary" onClick={() => acceptOffer(entry.id)}>
+                            Accept
+                          </button>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+        </>
+      )}
     </main>
   );
 }

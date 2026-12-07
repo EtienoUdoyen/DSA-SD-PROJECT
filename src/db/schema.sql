@@ -1,12 +1,3 @@
--- Build 5: the database schema. Run by src/db/connection.js every time it
--- opens a database. Every statement is IF NOT EXISTS, so running it again on a
--- database that already has data changes nothing.
---
--- The rules that must never be broken live here as constraints, so even a bug
--- in the JavaScript cannot store a booking for a tier that does not exist, or
--- sell more seats than a tier has.
-
--- Previous builds created bare user rows before signup was introduced.
 CREATE TABLE IF NOT EXISTS users (
   id          TEXT PRIMARY KEY,
   name        TEXT,
@@ -29,11 +20,9 @@ CREATE TABLE IF NOT EXISTS ticket_tiers (
   id           TEXT PRIMARY KEY,
   event_id     TEXT NOT NULL REFERENCES events (id) ON DELETE CASCADE,
   name         TEXT NOT NULL CHECK (length(trim(name)) > 0),
-  -- Money is always whole cents.
   price_cents  INTEGER NOT NULL CHECK (typeof(price_cents) = 'integer' AND price_cents >= 0),
   capacity     INTEGER NOT NULL CHECK (typeof(capacity) = 'integer' AND capacity >= 1),
   sold         INTEGER NOT NULL DEFAULT 0,
-  -- The last line of defence against overselling.
   CHECK (sold >= 0 AND sold <= capacity)
 );
 
@@ -48,10 +37,26 @@ CREATE TABLE IF NOT EXISTS bookings (
   status        TEXT NOT NULL CHECK (status IN ('pending', 'paid', 'cancelled', 'refunded', 'checked_in')),
   charge_id     TEXT,
   created_at    TEXT NOT NULL,
+  hold_until    TEXT,
   paid_at       TEXT,
-  cancelled_at  TEXT
+  cancelled_at  TEXT,
+  refund_cents  INTEGER,
+  refund_id     TEXT
+);
+
+CREATE TABLE IF NOT EXISTS waitlist_entries (
+  id               TEXT PRIMARY KEY,
+  tier_id          TEXT NOT NULL REFERENCES ticket_tiers (id) ON DELETE CASCADE,
+  event_id         TEXT NOT NULL REFERENCES events (id) ON DELETE CASCADE,
+  user_id          TEXT NOT NULL REFERENCES users (id),
+  quantity         INTEGER NOT NULL DEFAULT 1 CHECK (typeof(quantity) = 'integer' AND quantity BETWEEN 1 AND 10),
+  status           TEXT NOT NULL CHECK (status IN ('waiting', 'offered', 'accepted', 'expired', 'cancelled')),
+  created_at       TEXT NOT NULL,
+  offered_at       TEXT,
+  offer_expires_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS ticket_tiers_event_id ON ticket_tiers (event_id);
 CREATE INDEX IF NOT EXISTS bookings_tier_id ON bookings (tier_id);
 CREATE INDEX IF NOT EXISTS bookings_user_id ON bookings (user_id);
+CREATE INDEX IF NOT EXISTS waitlist_tier_status ON waitlist_entries (tier_id, status, created_at);
