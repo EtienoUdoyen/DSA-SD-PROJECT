@@ -213,7 +213,7 @@ for (const [name, makeRepository] of Object.entries({ memory: createMemoryReposi
         const { tierId } = await publishedEvent(organizer);
         const booking = await call('POST', '/api/bookings', { token: ada, body: { tierId, quantity: 2 } });
         assert.equal(booking.status, 201);
-        assertError(await call('GET', `/api/bookings/${booking.body.reference}`, { token: bayo }), 403, 'FORBIDDEN');
+        assertError(await call('GET', `/api/bookings/${booking.body.reference}`, { token: bayo }), 404, 'NOT_FOUND');
         assert.equal((await call('GET', `/api/bookings/${booking.body.reference}`, { token: ada })).status, 200);
       });
 

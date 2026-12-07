@@ -40,6 +40,13 @@ export const pay = (reference, paymentToken) =>
 export const listBookings = () => request('/api/bookings');
 export const cancel = (reference) =>
   request(`/api/bookings/${encodeURIComponent(reference)}/cancel`, { method: 'POST' });
+export const refundQuote = (reference) =>
+  request(`/api/bookings/${encodeURIComponent(reference)}/refund-quote`);
+export const joinWaitlist = (tierId, quantity) =>
+  request('/api/waitlist', { method: 'POST', body: { tierId, quantity } });
+export const listWaitlistOffers = () => request('/api/waitlist/offers');
+export const acceptWaitlistOffer = (offerId) =>
+  request(`/api/waitlist/offers/${encodeURIComponent(offerId)}/accept`, { method: 'POST' });
 export const createEvent = (body) => request('/api/events', { method: 'POST', body });
 export const addTier = (id, body) =>
   request(`/api/events/${encodeURIComponent(id)}/tiers`, { method: 'POST', body });

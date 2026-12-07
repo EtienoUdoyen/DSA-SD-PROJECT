@@ -67,7 +67,7 @@ for (const [name, makeRepository] of Object.entries(REPOSITORIES)) {
     async function createEvent(overrides = {}) {
       const result = await call('POST', '/api/events', {
         user: ORGANIZER,
-        body: { title: 'Lagos Tech Meetup', city: 'Lagos', venue: 'Landmark Centre', startsAt: '2026-12-05T17:00:00Z', ...overrides },
+        body: { title: 'Lagos Tech Meetup', city: 'Lagos', venue: 'Landmark Centre', startsAt: '2099-12-05T17:00:00Z', ...overrides },
       });
       assert.equal(result.status, 201);
       return result.body;
@@ -362,7 +362,7 @@ for (const [name, makeRepository] of Object.entries(REPOSITORIES)) {
 
       it('only the person who made the booking can pay for it', async () => {
         const booking = await pendingBooking();
-        assertError(await pay(BAYO, booking.reference), 403, 'FORBIDDEN');
+        assertError(await pay(BAYO, booking.reference), 404, 'NOT_FOUND');
         assertError(await pay(undefined, booking.reference), 401, 'UNAUTHENTICATED');
       });
 
@@ -382,11 +382,16 @@ for (const [name, makeRepository] of Object.entries(REPOSITORIES)) {
         assert.equal((await call('GET', `/api/events/${event.id}`)).body.tiers[0].seatsLeft, 3);
       });
 
-      it('refuses to cancel a paid booking for now, and a booking twice', async () => {
+      it('refunds a paid booking and refuses to cancel a booking twice', async () => {
         const { tier } = await publishedEventWithTier({ capacity: 3 });
         const paid = (await book(ADA, tier.id, 1)).body;
         await pay(ADA, paid.reference);
-        assertError(await call('POST', `/api/bookings/${paid.reference}/cancel`, { user: ADA }), 409, 'INVALID_STATE');
+        const refunded = await call('POST', `/api/bookings/${paid.reference}/cancel`, { user: ADA });
+        assert.equal(refunded.status, 200);
+        assert.equal(refunded.body.status, 'refunded');
+        assert.equal(refunded.body.refundAmountCents, 500000);
+        assert.equal(gateway.refundCount, 1);
+        assertError(await call('POST', `/api/bookings/${paid.reference}/cancel`, { user: ADA }), 409, 'INVALID_TRANSITION');
 
         const pending = (await book(ADA, tier.id, 1)).body;
         await call('POST', `/api/bookings/${pending.reference}/cancel`, { user: ADA });
@@ -396,7 +401,7 @@ for (const [name, makeRepository] of Object.entries(REPOSITORIES)) {
       it("refuses to cancel someone else's booking", async () => {
         const { tier } = await publishedEventWithTier();
         const booking = (await book(ADA, tier.id, 1)).body;
-        assertError(await call('POST', `/api/bookings/${booking.reference}/cancel`, { user: BAYO }), 403, 'FORBIDDEN');
+        assertError(await call('POST', `/api/bookings/${booking.reference}/cancel`, { user: BAYO }), 404, 'NOT_FOUND');
       });
     });
   });

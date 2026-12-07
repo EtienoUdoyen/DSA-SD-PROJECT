@@ -157,6 +157,7 @@ src/domain/        plain rules: no I/O, no HTTP
 src/services/      business rules for the API, using domain rules and a repository
 src/db/           SQLite schema (constraints) and the connection
 src/repositories/  data access only: SQLite for the server, in memory for comparison
+src/jobs/          scheduled maintenance, such as expiring unpaid bookings and offers
 src/lib/           outside services, such as the mock payment gateway
 src/http/          router, routes and the HTTP server: translation only
 scripts/           things you run by hand

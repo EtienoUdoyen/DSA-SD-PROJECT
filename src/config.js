@@ -10,6 +10,7 @@ if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65535) {
 // Where the server keeps its SQLite file. data/ is in .gitignore.
 const DEFAULT_DATABASE_PATH = fileURLToPath(new URL('../data/ticketing.db', import.meta.url));
 export const DATABASE_PATH = process.env.DATABASE_PATH || DEFAULT_DATABASE_PATH;
+export const BOOKING_HOLD_MS = 10 * 60 * 1000;
 
 // Build 9: the secret that signs login tokens. Set AUTH_SECRET to a long random
 // string (at least 16 characters) and never commit it. If it is not set, the

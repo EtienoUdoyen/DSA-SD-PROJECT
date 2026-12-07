@@ -47,7 +47,7 @@ No files changed. The requested memory repository, services, mock gateway, REST 
 I ran npm test. It passed: 147 tests, 0 failures, including the API tests against both memory and SQLite repositories.
 - **What was wrong (or "nothing"):** In the Build 3 code, every DomainError came back as 400, so `SOLD_OUT` and `NOT_FOUND` would have had the wrong status; added one code-to-status map in `app.js`. The validation helpers lived privately inside `inventory.js`, so reusing them meant moving them to `src/domain/validation.js` rather than copying. Known gap left on purpose: two bookings at the same moment can both take the last seat (Build 5). *(My own review: add what you find when you read the code.)*
 
-npm test. It passed: 147 tests, 0 failures, including the API tests against both memory and SQLite repositories.
+npm test passed: 147 tests, 0 failures, including the API tests against both memory and SQLite repositories.
 - **Rules I was unsure about:** whether `venue` is required (kept optional, as in Build 2); whether a stranger paying someone else's booking should get 403 or 404 (chose 403 `FORBIDDEN`); added `unpublish`, `GET /api/events/:id` and `GET /api/bookings/:reference`, which the prompt did not list but S04 and the curl examples need.
 
 The prompt asks for in-memory data, while the existing Build 5 setup makes npm start use SQLite. The API tests do exercise the memory repository, but the later-build startup behavior left unchanged.
@@ -73,12 +73,6 @@ The demo used Promise.allSettled instead of the prompt’s explicit Promise.all,
 - **Why a lock variable or a second check does not work:** A second check reads the same stale number, because every request can read before any of them writes; checking twice only makes the gap smaller, not gone. A lock variable lives in one Node process, so a second server process (or a script writing to the same database) never sees it, and a forgotten unlock after an error blocks every later booking.
 - **What was wrong (or "nothing"):** If saving the booking failed after the seat was taken, the seat stayed taken forever; added a `releaseSeats` in a `catch`. The demo used `Promise.allSettled` rather than the prompt's explicit `Promise.all`, so changed it to `Promise.all` with per-request outcome handlers. I checked that the test fails without the fix by putting the Build 4 lines back: all 4 oversell tests failed, then passed again with the fix. Known gap for Build 8: two cancel requests at the same moment could both pass the status check (refunds must release seats exactly once).
 
-
-Build 7 prompt 
-### Prompt 1: Build 7 prompt (docs/build-7.md)
-- **What I asked:** Implement password hashing and HS256 authentication, role-based access, private bookings, a React frontend, bearer-token API calls, and Build 7 tests.
-- **What came back:** Working signup/login routes, authentication guards, bearer-token booking and event ownership checks, React login/tickets/organizer pages, bearer-token API functions, and updated tests/documentation.
-- **What was wrong (or "nothing"):** The initial test setup had a typo that prevented signup and caused cascading failures. This was fixed, along with adding the memory repository's missing user and booking-list methods. The React frontend was verified in the browser with signup, event creation, publishing, booking, payment, and My Tickets. There was nothing remaining that contradicted the Build 7 rules.
 ## Build 6
 
 ### Prompt 1: frontend on mock data
@@ -94,3 +88,25 @@ Files changed were six inluding public/index.html, public/js/api.js, public/js/m
 The mock event list returned full event details rather than the real API’s summary shape; mock booking metadata and some validation/payment behavior also differed from the API. I aligned those responses and behaviors, added deterministic sort tie-breaking, adjusted the maximum-price input for cent precision, and added mock API tests. All 149 tests passed, and I verified the booking and retry flows in the browser.
 
 Rule I was unsure about: The prompt didn’t specify how long seats are held, so I used a 10-minute mock countdown.
+
+Build 7 prompt 
+### Prompt 1: Build 7 prompt (docs/build-7.md)
+- **What I asked:** Implement password hashing and HS256 authentication, role-based access, private bookings, a React frontend, bearer-token API calls, and Build 7 tests.
+- **What came back:** Working signup/login routes, authentication guards, bearer-token booking and event ownership checks, React login/tickets/organizer pages, bearer-token API functions, and updated tests/documentation.
+- **What was wrong (or "nothing"):** The initial test setup had a typo that prevented signup and caused cascading failures. This was fixed, along with adding the memory repository's missing user and booking-list methods. The React frontend was verified in the browser with signup, event creation, publishing, booking, payment, and My Tickets. There was nothing remaining that contradicted the Build 7 rules.
+
+## Build 8
+
+### Prompt 1: refunds, waitlist offers and expired holds
+- **What I asked:** Implement Build 8's controllable clock, exact refund tiers, one-time cancellation/refunds, held and expiring waitlist offers, unpaid-hold maintenance, UI, and regression tests.
+- **What came back:** Added the refund and timing services, repository persistence and compare-and-set operations, API routes and OpenAPI entries, maintenance scheduling, React controls, and focused tests for both repositories.
+- **What was wrong (or "nothing"):** The first SQLite edit updated repository call sites without updating all prepared statement definitions for the new expiry field. A targeted repository test/read-through caught the mismatch before the full suite; the SQL definitions and mappings were corrected. The ten-minute hold duration already used by checkout was reused for waitlist offers as well.
+- **Rules I was unsure about:** The prompt did not specify an offer duration, so it matches the existing ten-minute checkout/hold duration. `docs/debugging-exercise.md` was not present, so its requested write-up could not be completed.
+
+### Prompt 2: fix the remaining test failures
+- **What I asked:** Continue the Build 8 implementation, fix the remaining mock frontend API failures, and run the complete test suite.
+- **What came back:** The plain-JavaScript API gained a Node/test mock fallback while preserving browser fetch behavior. The mock response shapes, sold-out totals and payment transitions were corrected, and the complete suite passed.
+- **What was wrong (or "nothing"):** The first attempt did not account for Node having no `window`, and the mock detail response was missing the event-level `seatsLeft` field. The follow-up separated browser and Node behavior and added the missing computed field. Nothing else remained unresolved in the tested Build 8 rules.
+  **Build 7 compatibility:** The browser branch remains on `fetch`; the only mock fallback is used when `window` is absent in Node tests, so it does not replace the Build 7 real API calls.
+
+Build 8 implemented the refund policy and exact boundaries, compare-and-set cancellation/refund behavior, timed waitlist offers, FIFO order, unpaid-hold expiry, maintenance execution, refund previews, waitlist API routes, and the related React UI. Build 7's browser requirement remains unchanged: the real browser frontend and browser API client use `fetch` and bearer tokens. The mock fallback added to the plain-JavaScript API is test-only and runs only outside a browser. Verification completed with 211 passing tests and 0 failures.

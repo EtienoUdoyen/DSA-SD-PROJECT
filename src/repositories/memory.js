@@ -13,6 +13,30 @@ export function createMemoryRepository() {
   const events = new Map(); // eventId -> event
   const tiers = new Map(); // tierId -> tier
   const bookings = new Map(); // reference -> booking  (O(1) lookup by reference)
+  const waitlistEntries = new Map(); // waitlistEntryId -> entry, in join order
+
+  const entryCopy = (entry) => copy(entry);
+  const findOffer = (offerId) =>
+    [...waitlistEntries.values()].find((entry) => entry.offerId === offerId && entry.status === 'offered');
+  const findWaitlistOffer = (offerId) =>
+    [...waitlistEntries.values()].find((entry) => entry.offerId === offerId);
+
+  function offerFirstQueuedEntry(tierId, offer) {
+    const tier = tiers.get(tierId);
+    if (!tier) return undefined;
+    const entry = [...waitlistEntries.values()].find(
+      (candidate) => candidate.tierId === tierId && candidate.status === 'queued',
+    );
+    if (!entry || tier.capacity - tier.sold < entry.quantity) return undefined;
+    tier.sold += entry.quantity;
+    Object.assign(entry, {
+      status: 'offered',
+      offerId: offer.offerId,
+      offeredAt: offer.offeredAt,
+      expiresAt: offer.expiresAt,
+    });
+    return entryCopy(entry);
+  }
 
   return {
     async insertUser(user) {
@@ -90,6 +114,79 @@ export function createMemoryRepository() {
       return [...bookings.values()].filter((booking) => booking.userId === userId).reverse().map(copy);
     },
     async updateBooking(booking) {
+      bookings.set(booking.reference, copy(booking));
+      return copy(booking);
+    },
+    async compareAndSetBookingStatus(booking, expectedStatus) {
+      const current = bookings.get(booking.reference);
+      if (!current || current.status !== expectedStatus) return false;
+      bookings.set(booking.reference, copy(booking));
+      return true;
+    },
+    async listExpiredPendingBookings(cutoff) {
+      return [...bookings.values()]
+        .filter((booking) => booking.status === 'pending' && booking.createdAt <= cutoff)
+        .map(copy);
+    },
+    async joinWaitlistEntry(entry) {
+      const tier = tiers.get(entry.tierId);
+      if (!tier) return { status: 'not_found' };
+      if (tier.sold < tier.capacity) return { status: 'not_sold_out' };
+      if (
+        [...waitlistEntries.values()].some(
+          (existing) =>
+            existing.tierId === entry.tierId &&
+            existing.userId === entry.userId &&
+            ['queued', 'offered'].includes(existing.status),
+        )
+      ) {
+        return { status: 'already_on_waitlist' };
+      }
+      waitlistEntries.set(entry.id, { ...entry, status: 'queued' });
+      const position = [...waitlistEntries.values()].filter(
+        (existing) => existing.tierId === entry.tierId && existing.status === 'queued',
+      ).length;
+      return { status: 'joined', position };
+    },
+    async offerNextWaitlistEntry(tierId, offer) {
+      return offerFirstQueuedEntry(tierId, offer);
+    },
+    async releaseSeatsAndOfferWaitlist(tierId, quantity, offer) {
+      const tier = tiers.get(tierId);
+      if (!tier || tier.sold < quantity) return { released: false, offer: undefined };
+      tier.sold -= quantity;
+      return { released: true, offer: offerFirstQueuedEntry(tierId, offer) };
+    },
+    async findWaitlistOffer(offerId) {
+      const entry = findWaitlistOffer(offerId);
+      return entry && { ...entryCopy(entry), id: entry.offerId };
+    },
+    async listWaitlistOffersForUser(userId) {
+      return [...waitlistEntries.values()]
+        .filter((entry) => entry.userId === userId && entry.status === 'offered')
+        .map((entry) => ({ ...entryCopy(entry), id: entry.offerId }));
+    },
+    async listExpiredWaitlistOffers(now) {
+      return [...waitlistEntries.values()]
+        .filter((entry) => entry.status === 'offered' && entry.expiresAt <= now)
+        .map((entry) => ({ ...entryCopy(entry), id: entry.offerId }));
+    },
+    async expireWaitlistOfferAndOfferNext(offerId, now, nextOffer) {
+      const entry = findOffer(offerId);
+      if (!entry || entry.expiresAt > now) return { expired: false, offer: undefined };
+      const tier = tiers.get(entry.tierId);
+      if (!tier || tier.sold < entry.quantity) throw new Error('Could not release expired waitlist offer seats');
+      entry.status = 'expired';
+      tier.sold -= entry.quantity;
+      return {
+        expired: true,
+        offer: offerFirstQueuedEntry(entry.tierId, nextOffer),
+      };
+    },
+    async acceptWaitlistOffer(offerId, userId, booking, now) {
+      const entry = findOffer(offerId);
+      if (!entry || entry.userId !== userId || entry.expiresAt <= now) return undefined;
+      entry.status = 'accepted';
       bookings.set(booking.reference, copy(booking));
       return copy(booking);
     },

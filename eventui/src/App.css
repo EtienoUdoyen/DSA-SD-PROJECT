@@ -26,6 +26,7 @@ button.primary { border-color: #087c68; background: #087c68; color: #fff; }
 .card { padding: 18px; border: 1px solid #d5dddf; border-radius: 10px; background: #fff; }
 .card h2 { margin-top: 0; }
 .price { font-weight: 700; }
+.countdown { font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .status { color: #3f565d; }
 .error { color: #a32121; font-weight: 650; }
 .narrow { max-width: 650px; }

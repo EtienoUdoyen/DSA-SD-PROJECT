@@ -11,6 +11,10 @@
 - The website shows the refund amount before you confirm a cancel, offers "Join waitlist" on sold-out tiers, and shows offers with a countdown.
 - Your debugging exercise write-up is complete.
 
+The unpaid-booking hold and waitlist-offer durations default to ten minutes,
+matching the checkout countdown already used by the app. Tests can inject a
+clock and shorter durations.
+
 ## User stories in this build
 
 ### S09: As an attendee, I want to cancel a booking and get a refund by the policy, so that I am not stuck if plans change
@@ -69,7 +73,7 @@ Then paste the prompt below. When it answers, do not trust it yet: read the code
 ```text
 We are building Build 8 of the Event Ticketing capstone, in plain JavaScript
 (ES modules, Node 22.13 or newer, no outside packages). Read README.md,
-docs/user-stories.md, docs/build-8.md and everything in src/ and test/ before
+docs/user-stories.md, docs/build-8.md and oeverything in src/ and test/ before
 you write anything.
 
 1. src/lib/clock.js: a clock that the code asks for the time, so tests can
