@@ -5,6 +5,7 @@ import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DomainError } from '../domain/errors.js';
 import { Router } from './router.js';
+import { applySecurityHeaders } from './securityHeaders.js';
 
 const DEFAULT_PUBLIC_DIRECTORY = fileURLToPath(new URL('../../public/', import.meta.url));
 const CONTENT_TYPES = {
@@ -21,8 +22,6 @@ const CONTENT_TYPES = {
   '.webp': 'image/webp',
 };
 
-// The one place where an error code becomes an HTTP status.
-// Any DomainError code not listed here is a 400.
 const STATUS_BY_CODE = {
   VALIDATION: 400,
   INVALID_JSON: 400,
@@ -78,7 +77,6 @@ async function servePublicFile(response, pathname, publicDirectory, method) {
   }
 
   const root = resolve(publicDirectory);
-  // "/" is index.html, and a path with no extension is an .html page: /docs -> docs.html.
   const filePath = decodedPath === '/' ? '/index.html' : extname(decodedPath) ? decodedPath : `${decodedPath}.html`;
   const requestedPath = resolve(root, `.${filePath}`);
   const relativePath = relative(root, requestedPath);
@@ -133,6 +131,7 @@ export function createAppServer({ router = new Router(), publicDirectory = DEFAU
   }
 
   return createServer(async (request, response) => {
+    applySecurityHeaders(response);
     try {
       const url = new URL(request.url, 'http://localhost');
       const route = router.match(request.method ?? 'GET', url.pathname);

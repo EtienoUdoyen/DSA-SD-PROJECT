@@ -123,5 +123,39 @@ export function registerApiRoutes(router, { eventService, bookingService, waitli
     body: await bookingService.acceptWaitlistOffer(requireRole(request, 'attendee').id, params.offerId),
   }));
 
+  router.get('/api/waitlist', async ({ request }) => ({
+    status: 200,
+    body: {
+      entries: await waitlistService.listForUser(
+        requireRole(request, 'attendee').id,
+      ),
+    },
+  }));
+
+  router.post('/api/waitlist', async ({ request, body }) => ({
+    status: 201,
+    body: await waitlistService.join(
+      requireRole(request, 'attendee').id,
+      body,
+    ),
+  }));
+
+  router.post('/api/waitlist/:id/accept', async ({ request, params }) => ({
+    status: 201,
+    body: await waitlistService.accept(
+      requireRole(request, 'attendee').id,
+      params.id,
+    ),
+  }));
+
+  router.post('/api/checkin', async ({ request, body }) => {
+    requireRole(request, 'staff');
+    checkinLimiter?.check(`checkin:${getClientIp(request)}`);
+    return {
+      status: 200,
+      body: await checkinService.checkIn(body),
+    };
+  });
+
   return router;
 }

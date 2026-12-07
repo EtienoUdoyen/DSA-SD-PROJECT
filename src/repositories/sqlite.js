@@ -1,14 +1,5 @@
-// Build 5: the same repository as memory.js, stored in SQLite.
-// It only reads and writes. Every rule lives in the services (and the
-// constraints in src/db/schema.sql).
-//
-// Every query uses ? placeholders, so a value can never be read as SQL.
-// The statements are prepared once, when the repository is created.
-
 import { openDatabase } from '../db/connection.js';
 
-// Rows use snake_case columns; the rest of the app uses camelCase objects.
-// Empty optional columns (NULL) are left out, the same as in memory.js.
 function withoutNulls(record) {
   return Object.fromEntries(Object.entries(record).filter(([, value]) => value !== null));
 }
@@ -56,6 +47,7 @@ const toBooking = (row) =>
     status: row.status,
     chargeId: row.charge_id,
     createdAt: row.created_at,
+    holdUntil: row.hold_until,
     paidAt: row.paid_at,
     cancelledAt: row.cancelled_at,
     expiredAt: row.expired_at,
@@ -105,10 +97,6 @@ export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
     ),
     listTiersForEvent: db.prepare('SELECT * FROM ticket_tiers WHERE event_id = ? ORDER BY rowid'),
 
-    // THE OVERSELLING FIX. Checking for room and taking the seats happen in one
-    // statement, so SQLite does both or neither. If two requests race for the
-    // last seat, the second one finds `sold + ? <= capacity` is false and
-    // changes no row.
     reserveSeats: db.prepare(
       'UPDATE ticket_tiers SET sold = sold + ? WHERE id = ? AND sold + ? <= capacity',
     ),
@@ -271,11 +259,9 @@ export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
       return sql.listTiersForEvent.all(eventId).map(toTier);
     },
 
-    // true if the seats were taken, false if there was not enough room.
     async reserveSeats(tierId, quantity) {
       return sql.reserveSeats.run(quantity, tierId, quantity).changes === 1;
     },
-    // true if the seats were given back.
     async releaseSeats(tierId, quantity) {
       return sql.releaseSeats.run(quantity, tierId, quantity).changes === 1;
     },
@@ -289,10 +275,14 @@ export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
     async listBookingsForUser(userId) {
       return sql.listBookingsForUser.all(userId).map(toBooking);
     },
+    async listPendingBookings() {
+      return sql.listPendingBookings.all().map(toBooking);
+    },
     async updateBooking(booking) {
       sql.updateBooking.run(
         booking.status,
         booking.chargeId ?? null,
+        booking.holdUntil ?? null,
         booking.paidAt ?? null,
         booking.cancelledAt ?? null,
         booking.expiredAt ?? null,

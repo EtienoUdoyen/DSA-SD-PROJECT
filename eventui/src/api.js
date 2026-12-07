@@ -52,3 +52,10 @@ export const addTier = (id, body) =>
   request(`/api/events/${encodeURIComponent(id)}/tiers`, { method: 'POST', body });
 export const publishEvent = (id) =>
   request(`/api/events/${encodeURIComponent(id)}/publish`, { method: 'POST' });
+
+export const joinWaitlist = (body) => request('/api/waitlist', { method: 'POST', body });
+export const listWaitlist = () => request('/api/waitlist');
+export const acceptWaitlistOffer = (id) =>
+  request(`/api/waitlist/${encodeURIComponent(id)}/accept`, { method: 'POST' });
+
+export const checkIn = (body) => request('/api/checkin', { method: 'POST', body });

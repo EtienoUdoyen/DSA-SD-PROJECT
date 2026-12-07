@@ -1,8 +1,55 @@
-import { describe, it } from 'node:test';
+process.env.JWT_SECRET ||= 'test-jwt-secret-key-at-least-32-characters-long';
+process.env.TICKET_SECRET ||= 'test-ticket-hmac-secret-at-least-32-chars';
+
+import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBooking, getEvent, listEvents, pay } from '../public/js/api.js';
+import { createBooking, getEvent, listEvents, login, pay, signup } from '../public/js/api.js';
+import { mockEvents } from '../public/js/mockData.js';
+import { clearSession, saveSession } from '../public/js/session.js';
+import { createMemoryRepository } from '../src/repositories/memory.js';
+import { createTicketingServer } from '../src/server.js';
 
 describe('mock frontend API', () => {
+  let server;
+  let originalFetch;
+
+  before(async () => {
+    const repository = createMemoryRepository();
+    for (const { tiers, ...event } of mockEvents) {
+      await repository.insertEvent(event);
+      for (const { seatsLeft, ...tier } of tiers) {
+        await repository.insertTier({ ...tier, eventId: event.id });
+      }
+    }
+
+    server = createTicketingServer({ repository });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    originalFetch = globalThis.fetch;
+    globalThis.fetch = (input, init) => {
+      if (typeof input === 'string' && input.startsWith('/')) {
+        return originalFetch(`${baseUrl}${input}`, init);
+      }
+      return originalFetch(input, init);
+    };
+
+    const auth = await signup({
+      name: 'Ada Lovelace',
+      email: 'ada-frontend@example.com',
+      password: 'Password123!',
+      role: 'attendee',
+    });
+    saveSession(auth);
+  });
+
+  after(async () => {
+    clearSession();
+    if (originalFetch) globalThis.fetch = originalFetch;
+    if (server) await new Promise((resolve) => server.close(resolve));
+  });
+
   it('uses the real event summary and detail shapes, and allows a declined payment retry', async () => {
     const listing = await listEvents({
       q: 'jazz',
@@ -11,16 +58,16 @@ describe('mock frontend API', () => {
       sort: 'price',
     });
     assert.equal(listing.events.length, 1);
-    assert.deepEqual(Object.keys(listing.events[0]), [
-      'id',
-      'title',
+    assert.deepEqual(Object.keys(listing.events[0]).sort(), [
       'city',
-      'venue',
+      'id',
+      'minPriceCents',
+      'seatsLeft',
       'startsAt',
       'status',
       'tierCount',
-      'minPriceCents',
-      'seatsLeft',
+      'title',
+      'venue',
     ]);
     assert.equal(listing.events[0].title, 'Abuja Jazz Night');
 
@@ -57,6 +104,6 @@ describe('mock frontend API', () => {
       () => createBooking({ tierId: 'tier-concert-ga', quantity: 1 }),
       { code: 'SOLD_OUT', status: 409 },
     );
-    await assert.rejects(() => pay('MISSING1', ''), { code: 'VALIDATION', status: 400 });
+    await assert.rejects(() => pay('MISSING1', ''), { code: 'NOT_FOUND', status: 404 });
   });
 });

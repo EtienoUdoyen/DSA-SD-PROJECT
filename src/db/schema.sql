@@ -32,11 +32,9 @@ CREATE TABLE IF NOT EXISTS ticket_tiers (
   id           TEXT PRIMARY KEY,
   event_id     TEXT NOT NULL REFERENCES events (id) ON DELETE CASCADE,
   name         TEXT NOT NULL CHECK (length(trim(name)) > 0),
-  -- Money is always whole cents.
   price_cents  INTEGER NOT NULL CHECK (typeof(price_cents) = 'integer' AND price_cents >= 0),
   capacity     INTEGER NOT NULL CHECK (typeof(capacity) = 'integer' AND capacity >= 1),
   sold         INTEGER NOT NULL DEFAULT 0,
-  -- The last line of defence against overselling.
   CHECK (sold >= 0 AND sold <= capacity)
 );
 
@@ -51,6 +49,7 @@ CREATE TABLE IF NOT EXISTS bookings (
   status        TEXT NOT NULL CHECK (status IN ('pending', 'paid', 'cancelled', 'refunded', 'checked_in')),
   charge_id     TEXT,
   created_at    TEXT NOT NULL,
+  hold_until    TEXT,
   paid_at       TEXT,
   cancelled_at  TEXT,
   expired_at    TEXT

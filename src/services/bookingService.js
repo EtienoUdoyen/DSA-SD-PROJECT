@@ -2,12 +2,14 @@ import { assertTransition } from '../domain/bookingStateMachine.js';
 import { DomainError } from '../domain/errors.js';
 import { calculateRefund } from '../domain/refundPolicy.js';
 import { newId, referenceCode } from '../domain/ids.js';
+import { calculateRefund } from '../domain/refundPolicy.js';
 import { requireQuantity, requireText, soldOutError } from '../domain/validation.js';
 import { BOOKING_HOLD_MS } from '../config.js';
 import { createClock } from '../lib/clock.js';
 import { createSeatService } from './seatService.js';
 import { createWaitlistService } from './waitlistService.js';
 import { requireActor } from './eventService.js';
+import { createSeatService } from './seatService.js';
 
 function toPublicBooking(booking, holdTimeMs) {
   const { id, userId, chargeId, ...visible } = booking;
@@ -81,6 +83,8 @@ export function createBookingService({
   }
 
   return {
+    createBookingFromHeldSeats,
+
     async book(actorId, input) {
       const userId = requireActor(actorId);
       if (input === null || typeof input !== 'object' || Array.isArray(input)) {
@@ -154,6 +158,12 @@ export function createBookingService({
         throw new DomainError('BOOKING_EXPIRED', 'This booking has expired');
       }
       assertTransition(booking.status, 'paid');
+
+      if (isBookingExpired(booking, activeClock.now().getTime())) {
+        await expireSingleBooking(booking);
+        throw new DomainError('BOOKING_EXPIRED', 'This booking hold has expired');
+      }
+
       const paymentToken = requireText(input?.paymentToken, 'paymentToken');
 
       const charge = await paymentGateway.charge({

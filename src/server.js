@@ -3,9 +3,14 @@ import { pathToFileURL } from 'node:url';
 import { createAppServer } from './http/app.js';
 import { Router } from './http/router.js';
 import { registerApiRoutes } from './http/routes.js';
+import { createMaintenanceJob } from './jobs/maintenance.js';
+import { createSystemClock } from './lib/clock.js';
+import { createRateLimiter } from './lib/rateLimit.js';
 import { createMockPaymentGateway } from './lib/mockPaymentGateway.js';
 import { createSqliteRepository } from './repositories/sqlite.js';
+import { createAuthService } from './services/authService.js';
 import { createBookingService } from './services/bookingService.js';
+import { createCheckinService } from './services/checkinService.js';
 import { createEventService } from './services/eventService.js';
 import { AUTH_SECRET, DATABASE_PATH, PORT } from './config.js';
 import { createAuthService } from './services/authService.js';
@@ -14,9 +19,6 @@ import { createWaitlistService } from './services/waitlistService.js';
 import { createSeatService } from './services/seatService.js';
 import { createMaintenanceJob } from './jobs/maintenance.js';
 
-// The one place where the layers are wired together. Tests call this too, and
-// can pass in their own repository or payment gateway. With no repository, it
-// uses an empty SQLite database in memory.
 export function createTicketingServer({
   repository = createSqliteRepository(),
   paymentGateway = createMockPaymentGateway(),
@@ -26,6 +28,7 @@ export function createTicketingServer({
   // The secret that signs login tokens. Tests pass their own.
   authSecret = AUTH_SECRET ?? randomBytes(32).toString('hex'),
 } = {}) {
+  const seatService = createSeatService({ repository });
   const eventService = createEventService({ repository });
   const waitlistService = createWaitlistService({ repository, clock, offerTimeMs });
   const seatService = createSeatService({ waitlistService });
@@ -56,7 +59,6 @@ export function createTicketingServer({
   return server;
 }
 
-// The real server keeps its data in a SQLite file, so it survives a restart.
 export function startServer(port = PORT, databasePath = DATABASE_PATH) {
   const repository = createSqliteRepository({ path: databasePath });
   const server = createTicketingServer({ repository });

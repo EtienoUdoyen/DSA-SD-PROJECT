@@ -1,8 +1,3 @@
-// The API description in OpenAPI 3.1 format, served at GET /openapi.json.
-// public/docs.html turns it into the readable docs at /docs.html.
-// When you add or change a route in routes.js, change it here too:
-// test/openapi.test.js fails if a documented route does not exist.
-
 const json = (schema) => ({ content: { 'application/json': { schema } } });
 const ref = (name) => ({ $ref: `#/components/schemas/${name}` });
 
@@ -20,6 +15,13 @@ const referenceParam = {
   in: 'path',
   required: true,
   description: 'Booking reference, for example `A4WMMBBT`',
+  schema: { type: 'string' },
+};
+const waitlistIdParam = {
+  name: 'id',
+  in: 'path',
+  required: true,
+  description: 'Waitlist entry id',
   schema: { type: 'string' },
 };
 
@@ -51,7 +53,8 @@ export const openApiDocument = {
   tags: [
     { name: 'Accounts', description: 'Sign up, log in and say who you are.' },
     { name: 'Events', description: 'Organizers create and publish events. Anyone can search published ones.' },
-    { name: 'Bookings', description: 'Attendees book, pay and cancel. Only the person who made a booking can see or change it.' },
+    { name: 'Bookings', description: 'Attendees book, pay, cancel and receive refunds.' },
+    { name: 'Waitlist', description: 'Attendees join waitlists for sold-out tiers and accept timed offers.' },
     { name: 'System' },
   ],
   paths: {
@@ -120,7 +123,6 @@ export const openApiDocument = {
       post: {
         tags: ['Events'],
         summary: 'Create an event',
-        description: 'Creates a **draft** event owned by the caller. Drafts are not on the public list. (S02)',
         operationId: 'createEvent',
         security: asUser,
         requestBody: { required: true, ...json(ref('NewEvent')) },
@@ -133,26 +135,15 @@ export const openApiDocument = {
       get: {
         tags: ['Events'],
         summary: 'Search published events',
-        description: 'Search, filter and sort **published** events. Every parameter is optional. (S05)',
         operationId: 'searchEvents',
         security: anyone,
         parameters: [
-          { name: 'q', in: 'query', description: 'Text in the title or venue, ignoring case.', schema: { type: 'string' } },
-          { name: 'city', in: 'query', description: 'Exact city, ignoring case.', schema: { type: 'string' }, example: 'lagos' },
-          { name: 'from', in: 'query', description: 'Earliest start, inclusive.', schema: { type: 'string', format: 'date' } },
-          {
-            name: 'to',
-            in: 'query',
-            description: 'Latest start, inclusive. A date-only value includes the whole day.',
-            schema: { type: 'string', format: 'date' },
-          },
-          {
-            name: 'maxPriceCents',
-            in: 'query',
-            description: 'Cheapest tier must cost at most this. Events with no tiers are left out.',
-            schema: { type: 'integer', minimum: 0 },
-          },
-          { name: 'onlyAvailable', in: 'query', description: 'Only events with seats left.', schema: { type: 'boolean' } },
+          { name: 'q', in: 'query', schema: { type: 'string' } },
+          { name: 'city', in: 'query', schema: { type: 'string' } },
+          { name: 'from', in: 'query', schema: { type: 'string', format: 'date' } },
+          { name: 'to', in: 'query', schema: { type: 'string', format: 'date' } },
+          { name: 'maxPriceCents', in: 'query', schema: { type: 'integer', minimum: 0 } },
+          { name: 'onlyAvailable', in: 'query', schema: { type: 'boolean' } },
           { name: 'sort', in: 'query', schema: { type: 'string', enum: ['date', 'price', 'availability'], default: 'date' } },
           { name: 'limit', in: 'query', description: 'How many events to return. At most 100.', schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 } },
           { name: 'offset', in: 'query', description: 'How many matches to skip, for the next page.', schema: { type: 'integer', minimum: 0, default: 0 } },
@@ -178,7 +169,6 @@ export const openApiDocument = {
       get: {
         tags: ['Events'],
         summary: 'View an event',
-        description: 'A published event, or your own draft. Includes each tier with its seats left.',
         operationId: 'getEvent',
         // Anyone can view a published event; send your token to see your own draft.
         security: [{}, { BearerAuth: [] }],
@@ -190,13 +180,12 @@ export const openApiDocument = {
       post: {
         tags: ['Events'],
         summary: 'Add a ticket tier',
-        description: 'Only the organizer of the event can add tiers. (S03)',
         operationId: 'addTier',
         security: asUser,
         parameters: [eventIdParam],
         requestBody: { required: true, ...json(ref('NewTier')) },
         responses: {
-          201: { description: 'The new tier, with 0 sold.', ...json(ref('Tier')) },
+          201: { description: 'The new tier.', ...json(ref('Tier')) },
           400: errors.validation,
           401: errors.unauthenticated,
           403: errors.forbidden,
@@ -208,7 +197,6 @@ export const openApiDocument = {
       post: {
         tags: ['Events'],
         summary: 'Publish an event',
-        description: 'Puts the event on the public list. It needs at least one tier. (S04)',
         operationId: 'publishEvent',
         security: asUser,
         parameters: [eventIdParam],
@@ -225,7 +213,6 @@ export const openApiDocument = {
       post: {
         tags: ['Events'],
         summary: 'Unpublish an event',
-        description: 'Takes the event off the public list and makes it a draft again. (S04)',
         operationId: 'unpublishEvent',
         security: asUser,
         parameters: [eventIdParam],
@@ -253,7 +240,6 @@ export const openApiDocument = {
       post: {
         tags: ['Bookings'],
         summary: 'Book tickets',
-        description: 'Holds seats in a tier of a published event. The booking starts as `pending`. (S06)',
         operationId: 'book',
         security: asUser,
         requestBody: { required: true, ...json(ref('NewBooking')) },
@@ -482,8 +468,8 @@ export const openApiDocument = {
           startsAt: { type: 'string', format: 'date-time' },
           status: { type: 'string', enum: ['draft', 'published'] },
           tierCount: { type: 'integer' },
-          minPriceCents: { type: ['integer', 'null'], description: 'Price of the cheapest tier, or null with no tiers.' },
-          seatsLeft: { type: 'integer', description: 'Seats left across all tiers.' },
+          minPriceCents: { type: ['integer', 'null'] },
+          seatsLeft: { type: 'integer' },
         },
       },
       EventDetail: {
@@ -548,9 +534,10 @@ export const openApiDocument = {
           eventId: { type: 'string' },
           tierId: { type: 'string' },
           quantity: { type: 'integer' },
-          amountCents: { type: 'integer', description: 'Tier price times quantity.' },
+          amountCents: { type: 'integer' },
           status: { type: 'string', enum: ['pending', 'paid', 'cancelled', 'refunded', 'checked_in'] },
           createdAt: { type: 'string', format: 'date-time' },
+          holdUntil: { type: 'string', format: 'date-time' },
           paidAt: { type: 'string', format: 'date-time' },
           cancelledAt: { type: 'string', format: 'date-time' },
           expiredAt: { type: 'string', format: 'date-time' },

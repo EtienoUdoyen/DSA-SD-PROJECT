@@ -1,7 +1,27 @@
 import { useEffect, useState } from 'react';
 import * as api from './api.js';
+import { renderQrDataUrl } from '../../public/js/qr.js';
 import { clearSession, getSession, saveSession } from './session.js';
 import './App.css';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function previewRefundCents(booking, event) {
+  if (!booking || booking.status !== 'paid') return 0;
+  if (!event?.startsAt) return booking.amountCents;
+  const msBeforeStart = new Date(event.startsAt).getTime() - Date.now();
+  if (msBeforeStart <= 0) return 0;
+  if (msBeforeStart >= 7 * DAY_MS) return booking.amountCents;
+  if (msBeforeStart >= 2 * DAY_MS) return Math.floor(booking.amountCents * 0.5);
+  return 0;
+}
+
+function formatCountdown(msRemaining) {
+  const totalSeconds = Math.max(0, Math.ceil(msRemaining / 1000));
+  const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+  const seconds = String(totalSeconds % 60).padStart(2, '0');
+  return `${minutes}:${seconds}`;
+}
 
 function Header({ user, onSignOut }) {
   return (
@@ -11,6 +31,7 @@ function Header({ user, onSignOut }) {
         <a href="/">Events</a>
         {user?.role === 'attendee' && <a href="/tickets.html">My tickets</a>}
         {user?.role === 'organizer' && <a href="/organizer.html">Organizer</a>}
+        {user?.role === 'staff' && <a href="/checkin.html">Check-in</a>}
         {user ? (
           <button type="button" className="nav-button" onClick={onSignOut}>Sign out</button>
         ) : (
@@ -111,6 +132,7 @@ function EventPage({ user }) {
   const [event, setEvent] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [quantity, setQuantity] = useState('1');
   const [booking, setBooking] = useState(null);
   const [paymentToken, setPaymentToken] = useState('tok_success');
@@ -136,6 +158,7 @@ function EventPage({ user }) {
     }
     setBusy(true);
     setError('');
+    setNotice('');
     try {
       setBooking(await api.createBooking({ tierId, quantity: Number(quantity) }));
     } catch (cause) {
@@ -183,12 +206,15 @@ function EventPage({ user }) {
       <h1>{event.title}</h1>
       <p>{event.city} · {event.venue}</p>
       <p>{new Date(event.startsAt).toLocaleString()}</p>
-      <PageMessage error={error} />
+      <PageMessage error={error} status={notice} />
       {booking ? (
         <section className="card">
           <h2>{booking.status === 'paid' ? 'Ticket confirmed' : 'Checkout'}</h2>
           <p>Booking reference: {booking.reference}</p>
           <p>Total: {money(booking.amountCents)}</p>
+          {booking.status === 'paid' && (
+            <p><a href="/tickets.html">View QR code in My tickets →</a></p>
+          )}
           {booking.status === 'pending' && (
             <form onSubmit={(formEvent) => { formEvent.preventDefault(); pay(); }}>
               <label>Payment method
@@ -327,7 +353,11 @@ function TicketsPage() {
     }
   }
 
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   async function previewCancel(reference) {
     setError('');
@@ -342,6 +372,24 @@ function TicketsPage() {
   async function cancel(reference) {
     setBusy(true);
     setError('');
+    setNotice('');
+    try {
+      const updated = await api.cancel(reference);
+      setConfirmingRef('');
+      if (updated.status === 'refunded') {
+        setNotice(`Booking ${reference} cancelled. Refund issued: ${money(updated.refundCents ?? 0)}.`);
+      } else {
+        setNotice(`Booking ${reference} cancelled.`);
+      }
+      await refresh();
+    } catch (cause) {
+      setError(cause.message);
+    }
+  }
+
+  async function acceptOffer(entryId) {
+    setError('');
+    setNotice('');
     try {
       await api.cancel(reference);
       setConfirming(null);
@@ -523,13 +571,16 @@ export default function App() {
   function authenticated(result) {
     saveSession(result);
     setUser(result.user);
-    location.href = result.user.role === 'organizer' ? '/organizer.html' : '/tickets.html';
+    if (result.user.role === 'organizer') location.href = '/organizer.html';
+    else if (result.user.role === 'staff') location.href = '/checkin.html';
+    else location.href = '/tickets.html';
   }
 
   let page;
   if (path === '/login.html') page = <AuthPage onAuthenticated={authenticated} />;
   else if (path === '/tickets.html') page = user?.role === 'attendee' ? <TicketsPage /> : <main><h1>Sign in as an attendee to see your tickets.</h1><a href="/login.html">Log in</a></main>;
   else if (path === '/organizer.html') page = user?.role === 'organizer' ? <OrganizerPage /> : <main><h1>Organizer access required.</h1><a href="/login.html">Log in</a></main>;
+  else if (path === '/checkin.html') page = user?.role === 'staff' ? <CheckinPage /> : <main><h1>Staff access required.</h1><a href="/login.html">Log in</a></main>;
   else if (path === '/event.html') page = <EventPage user={user} />;
   else page = <EventList />;
 
