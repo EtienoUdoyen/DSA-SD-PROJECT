@@ -28,26 +28,18 @@ export function createMockPaymentGateway({ delayMs = 0 } = {}) {
 
     async refund({ chargeId, amountCents, idempotencyKey }) {
       if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
-
-      const key = idempotencyKey ?? chargeId;
-      const previous = refundsByKey.get(key);
+      const previous = refundsByKey.get(idempotencyKey);
       if (previous) return previous;
-
+      const result = { status: 'succeeded', refundId: `re_${newId()}`, chargeId, amountCents };
+      refundsByKey.set(idempotencyKey, result);
       refundCount += 1;
-      const result = {
-        status: 'succeeded',
-        refundId: `re_${newId()}`,
-        chargeId,
-        amountCents,
-      };
-      refundsByKey.set(key, result);
       return result;
     },
 
+    // For tests: how many times money was actually taken.
     get chargeCount() {
       return chargeCount;
     },
-
     get refundCount() {
       return refundCount;
     },

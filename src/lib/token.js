@@ -1,106 +1,51 @@
+// Build 9: signed tokens (HS256, the same format as a JWT) with node:crypto.
+//
+// A token is three base64url parts joined by dots:  header.payload.signature
+// The server signs the first two parts with a secret only it knows. Anyone can
+// READ a token, but nobody can change it without breaking the signature.
+// So a token proves who the user is and what role they have, with no database
+// lookup on every request.
 
-import {
-  createHmac,
-  timingSafeEqual,
-} from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 
-const ALGORITHM = 'HS256';
-const TOKEN_LIFETIME_SECONDS = 60 * 60; // 1 hour
+const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+const sign = (data, secret) => createHmac('sha256', secret).update(data).digest();
 
-function getSecret() {
-  const secret = process.env.JWT_SECRET;
-
-  if (!secret || secret.length < 32) {
-    throw new Error(
-      'JWT_SECRET must be configured with at least 32 characters'
-    );
+function requireSecret(secret) {
+  if (typeof secret !== 'string' || secret.length < 16) {
+    throw new TypeError('The signing secret must be a string of at least 16 characters');
   }
-
-  return secret;
 }
 
-function encode(value) {
-  return Buffer.from(JSON.stringify(value)).toString('base64url');
+// claims: for example { sub: userId, role: 'attendee' }
+export function signToken(claims, secret, { expiresInSeconds = 8 * 60 * 60, now = Date.now } = {}) {
+  requireSecret(secret);
+  const issuedAt = Math.floor(now() / 1000);
+  const header = encode({ alg: 'HS256', typ: 'JWT' });
+  const payload = encode({ ...claims, iat: issuedAt, exp: issuedAt + expiresInSeconds });
+  const signature = sign(`${header}.${payload}`, secret).toString('base64url');
+  return `${header}.${payload}.${signature}`;
 }
 
-function sign(input, secret) {
-  return createHmac('sha256', secret)
-    .update(input)
-    .digest('base64url');
-}
-
-export function createToken(user) {
-  const now = Math.floor(Date.now() / 1000);
-
-  const header = {
-    alg: ALGORITHM,
-    typ: 'JWT',
-  };
-
-  const payload = {
-    sub: user.id,
-    email: user.email,
-    role: user.role,
-    iat: now,
-    exp: now + TOKEN_LIFETIME_SECONDS,
-  };
-
-  const unsignedToken = `${encode(header)}.${encode(payload)}`;
-
-  const signature = sign(unsignedToken, getSecret());
-
-  return `${unsignedToken}.${signature}`;
-}
-
-export function verifyToken(token) {
-  if (typeof token !== 'string') return null;
-
-  const parts = token.split('.');
-
+// Returns the claims, or null for anything wrong: not a token, edited, signed
+// with another secret, the wrong algorithm, or expired.
+export function verifyToken(token, secret, { now = Date.now } = {}) {
+  requireSecret(secret);
+  const parts = String(token).split('.');
   if (parts.length !== 3) return null;
-
-  const [encodedHeader, encodedPayload, signature] = parts;
+  const [header, payload, signature] = parts;
 
   try {
-    const header = JSON.parse(
-      Buffer.from(encodedHeader, 'base64url').toString()
-    );
+    // Only HS256 is accepted. A token that says alg is "none" is refused.
+    if (JSON.parse(Buffer.from(header, 'base64url').toString()).alg !== 'HS256') return null;
 
-    const payload = JSON.parse(
-      Buffer.from(encodedPayload, 'base64url').toString()
-    );
+    const expected = sign(`${header}.${payload}`, secret);
+    const actual = Buffer.from(signature, 'base64url');
+    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
 
-    if (header.alg !== ALGORITHM || header.typ !== 'JWT') {
-      return null;
-    }
-
-    const expectedSignature = sign(
-      `${encodedHeader}.${encodedPayload}`,
-      getSecret()
-    );
-
-    const actualBuffer = Buffer.from(signature, 'base64url');
-    const expectedBuffer = Buffer.from(expectedSignature, 'base64url');
-
-    if (
-      actualBuffer.length !== expectedBuffer.length ||
-      !timingSafeEqual(actualBuffer, expectedBuffer)
-    ) {
-      return null;
-    }
-
-    const now = Math.floor(Date.now() / 1000);
-
-    if (
-      typeof payload.sub !== 'string' ||
-      !payload.sub ||
-      !Number.isInteger(payload.exp) ||
-      payload.exp <= now
-    ) {
-      return null;
-    }
-
-    return payload;
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString());
+    if (typeof claims.exp !== 'number' || claims.exp <= now() / 1000) return null;
+    return claims;
   } catch {
     return null;
   }

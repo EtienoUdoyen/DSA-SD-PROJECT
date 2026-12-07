@@ -1,65 +1,30 @@
+// Build 9: password hashing with scrypt from node:crypto.
+//
+// Never store a password. Store a hash: a one-way scramble that is slow on
+// purpose, so guessing millions of passwords takes too long. Every password gets
+// its own random salt, so two people with the same password get different hashes.
+//
+// The stored text looks like  scrypt:<salt>:<hash>  (both in base64).
 
-import {
-  randomBytes,
-  scrypt,
-  timingSafeEqual,
-} from 'node:crypto';
-
+import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 
 const scryptAsync = promisify(scrypt);
-
 const KEY_LENGTH = 64;
-const SALT_LENGTH = 16;
 
-/**
- * Hash a password using scrypt.
- * The returned string contains the algorithm, salt and hash.
- */
 export async function hashPassword(password) {
-  if (typeof password !== 'string' || password.length < 8) {
-    throw new Error('Password must contain at least 8 characters');
-  }
-
-  const salt = randomBytes(SALT_LENGTH).toString('hex');
-
-  const derivedKey = await scryptAsync(
-    password,
-    salt,
-    KEY_LENGTH
-  );
-
-  return `scrypt$${salt}$${derivedKey.toString('hex')}`;
+  const salt = randomBytes(16);
+  const key = await scryptAsync(password, salt, KEY_LENGTH);
+  return `scrypt:${salt.toString('base64')}:${key.toString('base64')}`;
 }
 
-/**
- * Verify a password against its stored hash.
- */
-export async function verifyPassword(password, storedHash) {
-  if (
-    typeof password !== 'string' ||
-    typeof storedHash !== 'string'
-  ) {
-    return false;
-  }
+export async function verifyPassword(password, stored) {
+  const [scheme, saltText, keyText] = String(stored ?? '').split(':');
+  if (scheme !== 'scrypt' || !saltText || !keyText) return false;
 
-  const parts = storedHash.split('$');
-
-  if (parts.length !== 3 || parts[0] !== 'scrypt') {
-    return false;
-  }
-
-  const [, salt, originalHash] = parts;
-
-  if (
-    !/^[a-f0-9]{32}$/i.test(salt) ||
-    !/^[a-f0-9]{128}$/i.test(originalHash)
-  ) {
-    return false;
-  }
-
-  const derivedKey = await scryptAsync(password, salt, KEY_LENGTH);
-  const originalBuffer = Buffer.from(originalHash, 'hex');
-
-  return timingSafeEqual(derivedKey, originalBuffer);
+  const expected = Buffer.from(keyText, 'base64');
+  const actual = await scryptAsync(password, Buffer.from(saltText, 'base64'), expected.length);
+  // A normal === stops at the first different byte, and the time it takes can
+  // leak information. timingSafeEqual always compares every byte.
+  return timingSafeEqual(actual, expected);
 }

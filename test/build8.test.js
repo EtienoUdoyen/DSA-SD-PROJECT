@@ -1,186 +1,264 @@
-process.env.TICKET_SECRET ||= 'test-ticket-hmac-secret-at-least-32-chars';
-process.env.JWT_SECRET ||= 'test-secret-key-at-least-32-characters-long';
-import { describe, it } from 'node:test';
+import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { createTicketingServer } from '../src/server.js';
+import { createClock } from '../src/lib/clock.js';
 import { calculateRefund } from '../src/domain/refundPolicy.js';
-import { createFakeClock } from '../src/lib/clock.js';
 import { createMockPaymentGateway } from '../src/lib/mockPaymentGateway.js';
 import { createMemoryRepository } from '../src/repositories/memory.js';
 import { createSqliteRepository } from '../src/repositories/sqlite.js';
-import { createTicketingServer } from '../src/server.js';
+import { signToken } from '../src/lib/token.js';
+import { createMaintenanceJob } from '../src/jobs/maintenance.js';
+import { createSeatService } from '../src/services/seatService.js';
+import { createWaitlistService } from '../src/services/waitlistService.js';
+import { createBookingService } from '../src/services/bookingService.js';
+import { createEventService } from '../src/services/eventService.js';
 
-const HOUR_MS = 60 * 60 * 1000;
-const DAY_MS = 24 * HOUR_MS;
+const DAY = 24 * 60 * 60 * 1000;
+const SECRET = 'build-eight-test-secret';
+const repositories = { memory: createMemoryRepository, sqlite: createSqliteRepository };
 
-describe('Build 8 refundPolicy', () => {
-  const startsAt = '2026-06-20T18:00:00.000Z';
-  const startMs = new Date(startsAt).getTime();
+describe('refund policy', () => {
+  const startsAt = new Date('2027-01-20T12:00:00.000Z');
 
-  it('gives 100% at exactly 7 days or more before start', () => {
-    assert.equal(calculateRefund({ amountCents: 10000, startsAt, now: new Date(startMs - 7 * DAY_MS) }), 10000);
-    assert.equal(calculateRefund({ amountCents: 10000, startsAt, now: new Date(startMs - 10 * DAY_MS) }), 10000);
+  it('uses the exact seven-day and two-day boundaries, with the boundary in the better tier', () => {
+    assert.equal(
+      calculateRefund({ amountCents: 101, startsAt, now: new Date(startsAt.getTime() - 7 * DAY) }),
+      101,
+    );
+    assert.equal(
+      calculateRefund({ amountCents: 101, startsAt, now: new Date(startsAt.getTime() - (7 * DAY - 60 * 60 * 1000)) }),
+      50,
+    );
+    assert.equal(
+      calculateRefund({ amountCents: 101, startsAt, now: new Date(startsAt.getTime() - 2 * DAY) }),
+      50,
+    );
+    assert.equal(
+      calculateRefund({ amountCents: 101, startsAt, now: new Date(startsAt.getTime() - (2 * DAY - 60 * 60 * 1000)) }),
+      0,
+    );
   });
 
-  it('gives 50% (floored) from 6 days 23 hours down to exactly 2 days before start', () => {
-    assert.equal(calculateRefund({ amountCents: 10001, startsAt, now: new Date(startMs - (6 * DAY_MS + 23 * HOUR_MS)) }), 5000);
-    assert.equal(calculateRefund({ amountCents: 10000, startsAt, now: new Date(startMs - 2 * DAY_MS) }), 5000);
-  });
-
-  it('gives 0% under 2 days before start', () => {
-    assert.equal(calculateRefund({ amountCents: 10000, startsAt, now: new Date(startMs - (1 * DAY_MS + 23 * HOUR_MS)) }), 0);
-  });
-
-  it('throws EVENT_STARTED at or after event start', () => {
-    assert.throws(() => calculateRefund({ amountCents: 10000, startsAt, now: new Date(startMs) }), (err) => err.code === 'EVENT_STARTED');
+  it('rejects invalid cents and events that have started', () => {
+    assert.throws(() => calculateRefund({ amountCents: 10.5, startsAt, now: new Date() }), { code: 'VALIDATION' });
+    assert.throws(
+      () => calculateRefund({ amountCents: 100, startsAt, now: startsAt }),
+      { code: 'EVENT_STARTED' },
+    );
   });
 });
 
-for (const [label, makeRepo] of [['memory', () => createMemoryRepository()], ['sqlite', () => createSqliteRepository()]]) {
-  describe(`Build 8 flows (${label})`, () => {
-    async function setupApp({ holdMs = 10 * 60 * 1000, offerMs = 5 * 60 * 1000 } = {}) {
-      const clock = createFakeClock('2026-06-01T12:00:00.000Z');
-      const repository = makeRepo();
-      const paymentGateway = createMockPaymentGateway();
-      const server = createTicketingServer({ repository, paymentGateway, clock, holdMs, offerMs });
-      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-      const { port } = server.address();
-      const baseUrl = `http://127.0.0.1:${port}`;
+async function setUp(repository, { holdTimeMs = 10_000, offerTimeMs = 60_000, gateway } = {}) {
+  let currentTime = new Date('2027-01-01T12:00:00.000Z');
+  const clock = createClock(() => currentTime);
+  const events = createEventService({ repository });
+  const waitlistService = createWaitlistService({ repository, clock, offerTimeMs });
+  const seatService = createSeatService({ waitlistService });
+  const paymentGateway = gateway ?? createMockPaymentGateway();
+  const bookingService = createBookingService({
+    repository,
+    paymentGateway,
+    clock,
+    holdTimeMs,
+    waitlistService,
+    seatService,
+  });
+  const event = await events.createEvent('organizer', {
+    title: 'Build Eight Test',
+    city: 'Lagos',
+    startsAt: new Date(currentTime.getTime() + 10 * DAY).toISOString(),
+  });
+  const tier = await events.addTier('organizer', event.id, {
+    name: 'General',
+    priceCents: 101,
+    capacity: 1,
+  });
+  await events.publishEvent('organizer', event.id);
+  const maintenance = createMaintenanceJob({
+    repository,
+    bookingService,
+    waitlistService,
+    clock,
+    holdTimeMs,
+  });
+  return {
+    event,
+    tier,
+    events,
+    bookingService,
+    waitlistService,
+    maintenance,
+    paymentGateway,
+    repository,
+    clock,
+    setTime(value) {
+      currentTime = new Date(value);
+    },
+  };
+}
 
-      async function api(method, path, { token, body } = {}) {
-        const headers = {};
-        if (token) headers.authorization = `Bearer ${token}`;
-        if (body !== undefined) headers['content-type'] = 'application/json';
-        const res = await fetch(`${baseUrl}${path}`, {
-          method,
-          headers,
-          body: body !== undefined ? JSON.stringify(body) : undefined,
-        });
-        return { status: res.status, body: await res.json() };
-      }
+for (const [name, makeRepository] of Object.entries(repositories)) {
+  describe(`Build 8 services (${name})`, () => {
+    it('refunds once under concurrent cancellation and releases seats once', async () => {
+      const gateway = createMockPaymentGateway({ delayMs: 5 });
+      const app = await setUp(makeRepository(), { gateway });
+      const booking = await app.bookingService.book('ada', { tierId: app.tier.id, quantity: 1 });
+      await app.bookingService.pay('ada', booking.reference, { paymentToken: 'tok_success' });
 
-      async function signupUser(email, role) {
-        const res = await api('POST', '/api/auth/signup', {
-          body: { name: email.split('@')[0], email, password: 'Password123!', role },
-        });
-        assert.equal(res.status, 201);
-        return res.body;
-      }
-
-      const organizer = await signupUser('org@example.com', 'organizer');
-      const ada = await signupUser('ada@example.com', 'attendee');
-      const bayo = await signupUser('bayo@example.com', 'attendee');
-      const chidi = await signupUser('chidi@example.com', 'attendee');
-
-      async function createPublishedTier({ startsAt = '2026-06-20T12:00:00.000Z', capacity = 1, priceCents = 4000 } = {}) {
-        const ev = await api('POST', '/api/events', {
-          token: organizer.token,
-          body: { title: 'Concert', city: 'Lagos', venue: 'Arena', startsAt },
-        });
-        const tier = await api('POST', `/api/events/${ev.body.id}/tiers`, {
-          token: organizer.token,
-          body: { name: 'VIP', priceCents, capacity },
-        });
-        await api('POST', `/api/events/${ev.body.id}/publish`, { token: organizer.token });
-        return { event: ev.body, tier: tier.body };
-      }
-
-      return {
-        clock, repository, paymentGateway, server, api, ada, bayo, chidi, createPublishedTier,
-        close: () => new Promise((resolve) => server.close(() => { repository.close(); resolve(); })),
-      };
-    }
-
-    it('cancelling a paid booking refunds by policy and cancelling twice releases seats only once', async (t) => {
-      const ctx = await setupApp();
-      t.after(() => ctx.close());
-
-      const { event, tier } = await ctx.createPublishedTier({ startsAt: '2026-06-04T12:00:00.000Z', capacity: 2, priceCents: 6000 });
-      const booked = await ctx.api('POST', '/api/bookings', { token: ctx.ada.token, body: { tierId: tier.id, quantity: 1 } });
-      await ctx.api('POST', `/api/bookings/${booked.body.reference}/pay`, { token: ctx.ada.token, body: { paymentToken: 'tok_success' } });
-
-      const [r1, r2] = await Promise.all([
-        ctx.api('POST', `/api/bookings/${booked.body.reference}/cancel`, { token: ctx.ada.token }),
-        ctx.api('POST', `/api/bookings/${booked.body.reference}/cancel`, { token: ctx.ada.token }),
+      const outcomes = await Promise.allSettled([
+        app.bookingService.cancel('ada', booking.reference),
+        app.bookingService.cancel('ada', booking.reference),
       ]);
-
-      assert.deepEqual([r1.status, r2.status].sort(), [200, 409]);
-      const succeeded = r1.status === 200 ? r1.body : r2.body;
-      assert.equal(succeeded.status, 'refunded');
-      assert.equal(succeeded.refundCents, 3000);
-      assert.equal(ctx.paymentGateway.refundCount, 1);
-
-      const evDetail = await ctx.api('GET', `/api/events/${event.id}`);
-      assert.equal(evDetail.body.tiers[0].seatsLeft, 2);
+      assert.equal(outcomes.filter(({ status }) => status === 'fulfilled').length, 1);
+      assert.equal(outcomes.filter(({ status }) => status === 'rejected').length, 1);
+      assert.equal((await app.repository.findTier(app.tier.id)).sold, 0);
+      assert.equal(gateway.refundCount, 1);
+      await assert.rejects(() => app.bookingService.cancel('ada', booking.reference), { code: 'INVALID_TRANSITION' });
+      assert.equal((await app.repository.findTier(app.tier.id)).sold, 0);
+      app.repository.close();
     });
 
-    it('expires unpaid pending bookings, frees seats once, and rejects late payment with BOOKING_EXPIRED', async (t) => {
-      const ctx = await setupApp({ holdMs: 5 * 60 * 1000 });
-      t.after(() => ctx.close());
+    it('offers to the first waiter, holds the seat, then passes an expired offer to the next', async () => {
+      const app = await setUp(makeRepository());
+      await assert.rejects(
+        () => app.waitlistService.join('early', { tierId: app.tier.id, quantity: 1 }),
+        { code: 'NOT_SOLD_OUT' },
+      );
+      const booking = await app.bookingService.book('seller', { tierId: app.tier.id, quantity: 1 });
+      await app.waitlistService.join('ada', { tierId: app.tier.id, quantity: 1 });
+      await app.waitlistService.join('bayo', { tierId: app.tier.id, quantity: 1 });
+      await app.waitlistService.join('chidi', { tierId: app.tier.id, quantity: 1 });
+      await assert.rejects(
+        () => app.waitlistService.join('ada', { tierId: app.tier.id, quantity: 1 }),
+        { code: 'ALREADY_ON_WAITLIST' },
+      );
 
-      const { event, tier } = await ctx.createPublishedTier({ capacity: 2 });
-      const pending = await ctx.api('POST', '/api/bookings', { token: ctx.ada.token, body: { tierId: tier.id, quantity: 1 } });
-      const paid = await ctx.api('POST', '/api/bookings', { token: ctx.bayo.token, body: { tierId: tier.id, quantity: 1 } });
-      await ctx.api('POST', `/api/bookings/${paid.body.reference}/pay`, { token: ctx.bayo.token, body: { paymentToken: 'tok_success' } });
+      await app.bookingService.cancel('seller', booking.reference);
+      const [adaOffer] = await app.waitlistService.listOffers('ada');
+      assert.ok(adaOffer);
+      assert.equal((await app.waitlistService.listOffers('bayo')).length, 0);
+      assert.equal((await app.repository.findTier(app.tier.id)).sold, 1, 'offered seats remain held');
 
-      ctx.clock.advance(6 * 60 * 1000);
+      app.setTime(adaOffer.expiresAt);
+      const result = await app.maintenance.run();
+      assert.equal(result.expiredOffers, 1);
+      const [bayoOffer] = await app.waitlistService.listOffers('bayo');
+      assert.ok(bayoOffer);
+      assert.equal((await app.repository.findTier(app.tier.id)).sold, 1, 'the seat stays held during transfer');
+      await assert.rejects(
+        () => app.bookingService.acceptWaitlistOffer('ada', adaOffer.id),
+        { code: 'OFFER_EXPIRED' },
+      );
 
-      const latePay = await ctx.api('POST', `/api/bookings/${pending.body.reference}/pay`, { token: ctx.ada.token, body: { paymentToken: 'tok_success' } });
-      assert.equal(latePay.status, 409);
-      assert.equal(latePay.body.error.code, 'BOOKING_EXPIRED');
-
-      const jobResult = await ctx.server.maintenanceJob.run();
-      assert.equal(jobResult.expiredBookings, 0);
-
-      const paidCheck = await ctx.api('GET', `/api/bookings/${paid.body.reference}`, { token: ctx.bayo.token });
-      assert.equal(paidCheck.body.status, 'paid');
-
-      const evDetail = await ctx.api('GET', `/api/events/${event.id}`);
-      assert.equal(evDetail.body.tiers[0].seatsLeft, 1);
+      const accepted = await app.bookingService.acceptWaitlistOffer('bayo', bayoOffer.id);
+      assert.equal(accepted.status, 'pending');
+      assert.equal(accepted.quantity, 1);
+      assert.equal((await app.repository.findTier(app.tier.id)).sold, 1);
+      app.repository.close();
     });
 
-    it('enforces waitlist rules, FIFO order, real seat holds, and offer expiry passing to next person', async (t) => {
-      const ctx = await setupApp({ holdMs: 10 * 60 * 1000, offerMs: 5 * 60 * 1000 });
-      t.after(() => ctx.close());
+    it('expires an unpaid hold, releases once, offers the seat, and rejects payment as expired', async () => {
+      const app = await setUp(makeRepository(), { holdTimeMs: 5_000 });
+      const booking = await app.bookingService.book('ada', { tierId: app.tier.id, quantity: 1 });
+      await app.waitlistService.join('bayo', { tierId: app.tier.id, quantity: 1 });
 
-      const { event, tier } = await ctx.createPublishedTier({ capacity: 1 });
-
-      const earlyJoin = await ctx.api('POST', '/api/waitlist', { token: ctx.ada.token, body: { tierId: tier.id, quantity: 1 } });
-      assert.equal(earlyJoin.status, 409);
-      assert.equal(earlyJoin.body.error.code, 'NOT_SOLD_OUT');
-
-      const holder = await ctx.api('POST', '/api/bookings', { token: ctx.ada.token, body: { tierId: tier.id, quantity: 1 } });
-      await ctx.api('POST', `/api/bookings/${holder.body.reference}/pay`, { token: ctx.ada.token, body: { paymentToken: 'tok_success' } });
-
-      const w1 = await ctx.api('POST', '/api/waitlist', { token: ctx.bayo.token, body: { tierId: tier.id, quantity: 1 } });
-      assert.equal(w1.status, 201);
-
-      const dup = await ctx.api('POST', '/api/waitlist', { token: ctx.bayo.token, body: { tierId: tier.id, quantity: 1 } });
-      assert.equal(dup.status, 409);
-      assert.equal(dup.body.error.code, 'ALREADY_ON_WAITLIST');
-
-      ctx.clock.advance(1000);
-      const w2 = await ctx.api('POST', '/api/waitlist', { token: ctx.chidi.token, body: { tierId: tier.id, quantity: 1 } });
-      assert.equal(w2.status, 201);
-
-      await ctx.api('POST', `/api/bookings/${holder.body.reference}/cancel`, { token: ctx.ada.token });
-
-      const evWhileHeld = await ctx.api('GET', `/api/events/${event.id}`);
-      assert.equal(evWhileHeld.body.tiers[0].seatsLeft, 0);
-
-      const steal = await ctx.api('POST', '/api/bookings', { token: ctx.ada.token, body: { tierId: tier.id, quantity: 1 } });
-      assert.equal(steal.status, 409);
-      assert.equal(steal.body.error.code, 'SOLD_OUT');
-
-      ctx.clock.advance(6 * 60 * 1000);
-      await ctx.server.maintenanceJob.run();
-
-      const lateAccept = await ctx.api('POST', `/api/waitlist/${w1.body.id}/accept`, { token: ctx.bayo.token });
-      assert.equal(lateAccept.status, 409);
-      assert.equal(lateAccept.body.error.code, 'OFFER_EXPIRED');
-
-      const accepted = await ctx.api('POST', `/api/waitlist/${w2.body.id}/accept`, { token: ctx.chidi.token });
-      assert.equal(accepted.status, 201);
-      assert.equal(accepted.body.booking.status, 'pending');
+      app.setTime(new Date(new Date(booking.createdAt).getTime() + 4_999));
+      assert.deepEqual(await app.maintenance.run(), { cancelledBookings: 0, expiredOffers: 0 });
+      app.setTime(new Date(new Date(booking.createdAt).getTime() + 5_000));
+      assert.deepEqual(await app.maintenance.run(), { cancelledBookings: 1, expiredOffers: 0 });
+      assert.equal((await app.repository.findBookingByReference(booking.reference)).status, 'cancelled');
+      assert.equal((await app.repository.findTier(app.tier.id)).sold, 1, 'the waitlist offer holds the released seat');
+      const [offer] = await app.waitlistService.listOffers('bayo');
+      assert.ok(offer);
+      await assert.rejects(
+        () => app.bookingService.pay('ada', booking.reference, { paymentToken: 'tok_success' }),
+        { code: 'BOOKING_EXPIRED' },
+      );
+      assert.deepEqual(await app.maintenance.run(), { cancelledBookings: 0, expiredOffers: 0 });
+      app.repository.close();
     });
   });
 }
+
+describe('Build 8 waitlist API', () => {
+  const repository = createMemoryRepository();
+  const clock = createClock();
+  const server = createTicketingServer({ repository, clock, authSecret: SECRET });
+  const tokens = {
+    organizer: signToken({ sub: 'api-organizer', role: 'organizer' }, SECRET),
+    attendee: signToken({ sub: 'api-attendee', role: 'attendee' }, SECRET),
+  };
+  let baseUrl;
+
+  after(async () => {
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+    repository.close();
+  });
+
+  it('joins a sold-out tier, returns its offer, and accepts it through HTTP', async () => {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+    async function call(method, path, token, body) {
+      const response = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() };
+    }
+
+    const eventResult = await call('POST', '/api/events', tokens.organizer, {
+      title: 'Waitlist API',
+      city: 'Lagos',
+      startsAt: '2028-01-01T00:00:00Z',
+    });
+    const tierResult = await call('POST', `/api/events/${eventResult.body.id}/tiers`, tokens.organizer, {
+      name: 'General',
+      priceCents: 100,
+      capacity: 1,
+    });
+    await call('POST', `/api/events/${eventResult.body.id}/publish`, tokens.organizer);
+    const bookingResult = await call('POST', '/api/bookings', tokens.attendee, {
+      tierId: tierResult.body.id,
+      quantity: 1,
+    });
+    const joined = await call('POST', '/api/waitlist', tokens.attendee, {
+      tierId: tierResult.body.id,
+      quantity: 1,
+    });
+    assert.equal(joined.status, 201);
+    assert.equal(joined.body.position, 1);
+    assert.equal(
+      (await call('POST', '/api/waitlist', tokens.attendee)).body.error.code,
+      'VALIDATION',
+    );
+    assert.equal(
+      (await call('POST', '/api/waitlist', tokens.attendee, { tierId: tierResult.body.id, quantity: 1 })).body.error.code,
+      'ALREADY_ON_WAITLIST',
+    );
+    const refundQuote = await call(
+      'GET',
+      `/api/bookings/${bookingResult.body.reference}/refund-quote`,
+      tokens.attendee,
+    );
+    assert.equal(refundQuote.body.refundAmountCents, 0);
+
+    await call('POST', `/api/bookings/${bookingResult.body.reference}/cancel`, tokens.attendee);
+    const offers = await call('GET', '/api/waitlist/offers', tokens.attendee);
+    assert.equal(offers.body.offers.length, 1);
+    const accepted = await call(
+      'POST',
+      `/api/waitlist/offers/${offers.body.offers[0].id}/accept`,
+      tokens.attendee,
+    );
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.body.status, 'pending');
+  });
+});

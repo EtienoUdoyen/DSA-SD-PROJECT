@@ -1,123 +1,73 @@
+// Build 9: sign up, log in, and say who you are.
+// Passwords are hashed with scrypt and never returned. The token carries the
+// user's id and role, signed with the server's secret.
 
-import { randomUUID } from 'node:crypto';
 import { DomainError } from '../domain/errors.js';
+import { newId } from '../domain/ids.js';
+import { requireText } from '../domain/validation.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
-import { createToken } from '../lib/token.js';
+import { signToken } from '../lib/token.js';
 
-const ALLOWED_ROLES = ['attendee', 'organizer', 'staff'];
+export const ROLES = ['attendee', 'organizer', 'staff'];
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function publicUser(user) {
+const publicUser = ({ id, name, email, role }) => ({ id, name, email, role });
+
+export function createAuthService({ repository, authSecret, now = Date.now, tokenLifetimeSeconds = 8 * 60 * 60 }) {
+  const issue = (user) => ({
+    token: signToken({ sub: user.id, role: user.role }, authSecret, { expiresInSeconds: tokenLifetimeSeconds, now }),
+    user: publicUser(user),
+  });
+
+  // Used to spend the same time on an unknown email as on a wrong password.
+  let dummyHash;
+
   return {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    role: user.role,
-    createdAt: user.createdAt,
-  };
-}
-
-function requireObject(input) {
-  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
-    throw new DomainError('VALIDATION', 'Request body must be a JSON object');
-  }
-  return input;
-}
-
-export function createAuthService({ repository }) {
-  async function signup(rawInput = {}) {
-    const input = requireObject(rawInput);
-    const name = typeof input.name === 'string' ? input.name.trim() : '';
-    const email = typeof input.email === 'string'
-      ? input.email.trim().toLowerCase()
-      : '';
-    const password = input.password;
-    const role = input.role ?? 'attendee';
-
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      throw new DomainError('VALIDATION', 'A valid email address is required');
-    }
-
-    if (typeof password !== 'string' || password.length < 8) {
-      throw new DomainError('VALIDATION', 'Password must contain at least 8 characters');
-    }
-
-    if (!ALLOWED_ROLES.includes(role)) {
-      throw new DomainError('VALIDATION', 'A valid user role is required');
-    }
-
-    const existingUser = await repository.findUserByEmail(email);
-
-    if (existingUser) {
-      throw new DomainError('EMAIL_TAKEN', 'This email address is already registered');
-    }
-
-    const passwordHash = await hashPassword(password);
-
-    let user;
-    try {
-      user = await repository.insertUser({
-        id: randomUUID(),
-        name: name || null,
-        email,
-        passwordHash,
-        role,
-      });
-    } catch (error) {
-      if (error.code === 'EMAIL_TAKEN') {
-        throw new DomainError('EMAIL_TAKEN', 'This email address is already registered');
+    async signup(input) {
+      if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+        throw new DomainError('VALIDATION', 'Request body must be a JSON object');
       }
-      throw error;
-    }
+      const name = requireText(input.name, 'name');
+      const email = requireText(input.email, 'email').toLowerCase();
+      if (email.length > 254 || !EMAIL.test(email)) throw new DomainError('VALIDATION', 'email must be a valid address');
+      const { password } = input;
+      if (typeof password !== 'string' || password.length < 8 || password.length > 200) {
+        throw new DomainError('VALIDATION', 'password must be 8 to 200 characters');
+      }
+      const role = input.role ?? 'attendee';
+      if (!ROLES.includes(role)) throw new DomainError('VALIDATION', `role must be one of ${ROLES.join(', ')}`);
 
-    const token = createToken(user);
+      if (await repository.findUserByEmail(email)) throw new DomainError('EMAIL_TAKEN', 'That email is already registered');
 
-    return {
-      user: publicUser(user),
-      token,
-    };
-  }
+      const user = { id: newId(), name, email, role, passwordHash: await hashPassword(password) };
+      try {
+        await repository.insertUser(user);
+      } catch (error) {
+        // Two signups with the same email at the same moment: the UNIQUE constraint decides.
+        if (/UNIQUE/i.test(String(error.message))) throw new DomainError('EMAIL_TAKEN', 'That email is already registered');
+        throw error;
+      }
+      return issue(user);
+    },
 
-  async function login(rawInput = {}) {
-    const input = requireObject(rawInput);
-    const email = typeof input.email === 'string'
-      ? input.email.trim().toLowerCase()
-      : '';
-    const password = input.password;
+    async login(input) {
+      const email = typeof input?.email === 'string' ? input.email.trim().toLowerCase() : '';
+      const password = typeof input?.password === 'string' ? input.password : '';
+      const user = email ? await repository.findUserByEmail(email) : undefined;
 
-    const user = email
-      ? await repository.findUserByEmail(email)
-      : null;
+      dummyHash ??= await hashPassword('not-a-real-password');
+      const ok = await verifyPassword(password, user?.passwordHash ?? dummyHash);
 
-    const validPassword = user?.passwordHash
-      ? await verifyPassword(password, user.passwordHash)
-      : false;
+      // The same error and message for an unknown email and a wrong password,
+      // so nobody can use the form to find out who has an account.
+      if (!user || !ok) throw new DomainError('INVALID_CREDENTIALS', 'Wrong email or password');
+      return issue(user);
+    },
 
-    if (!validPassword) {
-      throw new DomainError(
-        'INVALID_CREDENTIALS',
-        'Email or password is incorrect',
-      );
-    }
-
-    return {
-      user: publicUser(user),
-      token: createToken(user),
-    };
-  }
-
-  async function getCurrentUser(userId) {
-    const user = await repository.findUserById(userId);
-
-    if (!user) {
-      throw new DomainError('UNAUTHENTICATED', 'Authentication required');
-    }
-
-    return publicUser(user);
-  }
-
-  return {
-    signup,
-    login,
-    getCurrentUser,
+    async me(userId) {
+      const user = await repository.findUserById(userId);
+      if (!user) throw new DomainError('UNAUTHENTICATED', 'Log in again');
+      return publicUser(user);
+    },
   };
 }

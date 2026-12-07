@@ -5,12 +5,7 @@ import { Router } from '../src/http/router.js';
 import { registerApiRoutes } from '../src/http/routes.js';
 
 describe('OpenAPI document', () => {
-  const router = registerApiRoutes(new Router(), {
-    eventService: {},
-    bookingService: {},
-    authService: {},
-    waitlistService: {},
-  });
+  const router = registerApiRoutes(new Router(), { eventService: {}, bookingService: {}, authService: {}, authSecret: 'test-secret-test-secret' });
   router.get('/health', () => {});
 
   const operations = Object.entries(openApiDocument.paths).flatMap(([path, methods]) =>
@@ -26,10 +21,12 @@ describe('OpenAPI document', () => {
 
   it('documents every API route', () => {
     const expected = [
+      'GET /health',
       'POST /api/auth/signup',
       'POST /api/auth/login',
       'GET /api/auth/me',
-      'GET /health',
+      'GET /api/my/events',
+      'GET /api/bookings',
       'POST /api/events',
       'GET /api/events',
       'GET /api/events/{id}',
@@ -37,14 +34,14 @@ describe('OpenAPI document', () => {
       'POST /api/events/{id}/publish',
       'POST /api/events/{id}/unpublish',
       'POST /api/bookings',
-      'GET /api/bookings',
       'GET /api/bookings/{reference}',
       'POST /api/bookings/{reference}/pay',
       'POST /api/checkin',
       'POST /api/bookings/{reference}/cancel',
-      'GET /api/waitlist',
+      'GET /api/bookings/{reference}/refund-quote',
       'POST /api/waitlist',
-      'POST /api/waitlist/{id}/accept',
+      'GET /api/waitlist/offers',
+      'POST /api/waitlist/offers/{offerId}/accept',
     ];
     assert.deepEqual(operations.map(({ method, path }) => `${method} ${path}`).sort(), expected.sort());
   });

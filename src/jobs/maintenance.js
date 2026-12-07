@@ -1,19 +1,24 @@
-export function createMaintenanceJob({ bookingService, waitlistService }) {
-  async function run() {
-    const expiredBookings = await bookingService.expirePendingBookings();
-    const expiredOffers = await waitlistService.expireOffers();
-    return { expiredBookings, expiredOffers };
-  }
+import { BOOKING_HOLD_MS } from '../config.js';
 
-  function start(intervalMs = 30_000) {
-    const timer = setInterval(() => {
-      run().catch(() => {});
-    }, intervalMs);
-    if (typeof timer.unref === 'function') {
-      timer.unref();
-    }
-    return () => clearInterval(timer);
-  }
+export { BOOKING_HOLD_MS };
 
-  return { run, start };
+export function createMaintenanceJob({
+  repository,
+  bookingService,
+  waitlistService,
+  clock,
+  holdTimeMs = BOOKING_HOLD_MS,
+}) {
+  return {
+    async run() {
+      const expiredOffers = await waitlistService.expireOffers();
+      const cutoff = new Date(clock.now().getTime() - holdTimeMs).toISOString();
+      const pendingBookings = await repository.listExpiredPendingBookings(cutoff);
+      let cancelledBookings = 0;
+      for (const booking of pendingBookings) {
+        if (await bookingService.expire(booking.reference)) cancelledBookings += 1;
+      }
+      return { cancelledBookings, expiredOffers };
+    },
+  };
 }

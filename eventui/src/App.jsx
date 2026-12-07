@@ -137,6 +137,7 @@ function EventPage({ user }) {
   const [booking, setBooking] = useState(null);
   const [paymentToken, setPaymentToken] = useState('tok_success');
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     if (!eventId) {
@@ -169,15 +170,15 @@ function EventPage({ user }) {
 
   async function joinWaitlist(tierId) {
     if (user?.role !== 'attendee') {
-      setError(user ? 'Only attendees can join the waitlist.' : 'Log in as an attendee to join the waitlist.');
+      setError(user ? 'Only attendees can join a waitlist.' : 'Log in as an attendee to join a waitlist.');
       return;
     }
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      await api.joinWaitlist({ tierId, quantity: Number(quantity) });
-      setNotice('You have been added to the waitlist. Check My tickets for offers.');
+      const result = await api.joinWaitlist(tierId, Number(quantity));
+      setNotice(`You joined the waitlist at position ${result.position}.`);
     } catch (cause) {
       setError(cause.message);
     } finally {
@@ -237,20 +238,19 @@ function EventPage({ user }) {
               <li className="card" key={tier.id}>
                 <h3>{tier.name}</h3>
                 <p>{money(tier.priceCents)} · {tier.seatsLeft} left</p>
-                {tier.seatsLeft < 1 ? (
-                  <button type="button" disabled={busy} onClick={() => joinWaitlist(tier.id)}>
-                    Join waitlist
-                  </button>
-                ) : (
-                  <button type="button" className="primary" disabled={busy} onClick={() => book(tier.id)}>
-                    Book tickets
-                  </button>
-                )}
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => (tier.seatsLeft < 1 ? joinWaitlist(tier.id) : book(tier.id))}
+                >
+                  {tier.seatsLeft < 1 ? 'Join waitlist' : 'Book tickets'}
+                </button>
               </li>
             ))}
           </ul>
         </section>
       )}
+      {notice && <p className="status" role="status">{notice}</p>}
     </main>
   );
 }
@@ -304,32 +304,48 @@ function AuthPage({ onAuthenticated }) {
   );
 }
 
+function OfferCard({ offer, onAccept, disabled }) {
+  const [secondsLeft, setSecondsLeft] = useState(() =>
+    Math.max(0, Math.ceil((new Date(offer.expiresAt).getTime() - Date.now()) / 1000)),
+  );
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setSecondsLeft(Math.max(0, Math.ceil((new Date(offer.expiresAt).getTime() - Date.now()) / 1000)));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [offer.expiresAt]);
+
+  const countdown = `${String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:${String(secondsLeft % 60).padStart(2, '0')}`;
+  return (
+    <li className="card">
+      <h2>Waitlist offer</h2>
+      <p>{offer.quantity} ticket(s) are held for you.</p>
+      <p className="countdown" role="timer">
+        {secondsLeft ? `Accept within ${countdown}` : 'This offer has expired.'}
+      </p>
+      <button className="primary" disabled={disabled || secondsLeft === 0} onClick={() => onAccept(offer.id)}>
+        Accept
+      </button>
+    </li>
+  );
+}
+
 function TicketsPage() {
   const [bookings, setBookings] = useState([]);
-  const [waitlistEntries, setWaitlistEntries] = useState([]);
-  const [eventsById, setEventsById] = useState({});
-  const [confirmingRef, setConfirmingRef] = useState('');
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [offers, setOffers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [confirming, setConfirming] = useState(null);
+  const [busy, setBusy] = useState(false);
 
   async function refresh() {
     setLoading(true);
     setError('');
     try {
-      const [bookingsRes, waitlistRes, eventsRes] = await Promise.all([
-        api.listBookings(),
-        api.listWaitlist(),
-        api.listEvents(),
-      ]);
-      setBookings(bookingsRes.bookings ?? []);
-      setWaitlistEntries(waitlistRes.entries ?? []);
-      const map = {};
-      for (const ev of eventsRes.events ?? []) {
-        map[ev.id] = ev;
-      }
-      setEventsById(map);
+      const [bookingResult, offerResult] = await Promise.all([api.listBookings(), api.listWaitlistOffers()]);
+      setBookings(bookingResult.bookings);
+      setOffers(offerResult.offers);
     } catch (cause) {
       setError(cause.message);
     } finally {
@@ -343,7 +359,18 @@ function TicketsPage() {
     return () => clearInterval(timer);
   }, []);
 
-  async function confirmCancel(reference) {
+  async function previewCancel(reference) {
+    setError('');
+    try {
+      const quote = await api.refundQuote(reference);
+      setConfirming(quote);
+    } catch (cause) {
+      setError(cause.message);
+    }
+  }
+
+  async function cancel(reference) {
+    setBusy(true);
     setError('');
     setNotice('');
     try {
@@ -364,140 +391,9 @@ function TicketsPage() {
     setError('');
     setNotice('');
     try {
-      const { booking } = await api.acceptWaitlistOffer(entryId);
-      setNotice(`Offer accepted! Pending booking ${booking.reference} created.`);
+      await api.cancel(reference);
+      setConfirming(null);
       await refresh();
-    } catch (cause) {
-      setError(cause.message);
-    }
-  }
-
-  return (
-    <main>
-      <h1>My tickets</h1>
-      <PageMessage
-        status={notice || (loading ? 'Loading your bookings…' : bookings.length ? '' : 'You have no bookings yet.')}
-        error={error}
-      />
-      {!loading && (
-        <>
-          <ul className="event-list">
-            {bookings.map((booking) => {
-              const event = eventsById[booking.eventId];
-              const canCancel = booking.status === 'pending' || booking.status === 'paid';
-              const refundPreview = previewRefundCents(booking, event);
-              const isConfirming = confirmingRef === booking.reference;
-
-              return (
-                <li className="card" key={booking.reference}>
-                  <h2>{booking.reference}</h2>
-                  {event && <p>{event.title}</p>}
-                  <p>{booking.quantity} ticket(s) · {money(booking.amountCents)}</p>
-                  <p>Status: {booking.status}</p>
-                  {booking.status === 'paid' && booking.ticketToken && (
-                    <div className="stack">
-                      <img
-                        src={renderQrDataUrl(booking.ticketToken)}
-                        alt={`QR code for booking ${booking.reference}`}
-                        width="180"
-                        height="180"
-                      />
-                      <label>Ticket QR code token
-                        <input readOnly value={booking.ticketToken} aria-label={`Ticket token for ${booking.reference}`} />
-                      </label>
-                    </div>
-                  )}
-                  {booking.status === 'checked_in' && booking.checkedInAt && (
-                    <p>Checked in at: {new Date(booking.checkedInAt).toLocaleString()}</p>
-                  )}
-                  {booking.status === 'refunded' && (
-                    <p>Refunded: {money(booking.refundCents ?? 0)}</p>
-                  )}
-                  {canCancel && !isConfirming && (
-                    <button type="button" onClick={() => setConfirmingRef(booking.reference)}>
-                      Cancel booking
-                    </button>
-                  )}
-                  {canCancel && isConfirming && (
-                    <div className="stack">
-                      <p>
-                        {booking.status === 'paid'
-                          ? `Refund amount if you cancel now: ${money(refundPreview)}.`
-                          : 'Cancel this unpaid booking? Refund amount: ₦0.'}
-                      </p>
-                      <button type="button" className="primary" onClick={() => confirmCancel(booking.reference)}>
-                        Confirm cancel
-                      </button>
-                      <button type="button" onClick={() => setConfirmingRef('')}>
-                        Keep booking
-                      </button>
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-
-          {waitlistEntries.length > 0 && (
-            <section>
-              <h2>My waitlist</h2>
-              <ul className="event-list">
-                {waitlistEntries.map((entry) => {
-                  const event = eventsById[entry.eventId];
-                  const msLeft = entry.offerExpiresAt
-                    ? new Date(entry.offerExpiresAt).getTime() - nowMs
-                    : 0;
-                  const offerActive = entry.status === 'offered' && msLeft > 0;
-
-                  return (
-                    <li className="card" key={entry.id}>
-                      <h3>{event ? event.title : entry.tierId}</h3>
-                      <p>{entry.quantity} ticket(s) · Status: {entry.status}</p>
-                      {offerActive && (
-                        <>
-                          <p role="timer">Offer expires in {formatCountdown(msLeft)}</p>
-                          <button type="button" className="primary" onClick={() => acceptOffer(entry.id)}>
-                            Accept
-                          </button>
-                        </>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          )}
-        </>
-      )}
-    </main>
-  );
-}
-
-function CheckinPage() {
-  const [events, setEvents] = useState([]);
-  const [eventId, setEventId] = useState('');
-  const [token, setToken] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [result, setResult] = useState(null);
-
-  useEffect(() => {
-    api.listEvents()
-      .then(({ events: list }) => setEvents(list ?? []))
-      .catch(() => {});
-  }, []);
-
-  async function submit(e) {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-    setResult(null);
-    try {
-      const payload = { token: token.trim() };
-      if (eventId) payload.eventId = eventId;
-      const admitted = await api.checkIn(payload);
-      setResult(admitted);
-      setToken('');
     } catch (cause) {
       setError(cause.message);
     } finally {
@@ -505,35 +401,59 @@ function CheckinPage() {
     }
   }
 
+  async function acceptOffer(offerId) {
+    setBusy(true);
+    setError('');
+    try {
+      await api.acceptWaitlistOffer(offerId);
+      await refresh();
+    } catch (cause) {
+      setError(cause.message);
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <main className="narrow">
-      <h1>Staff ticket check-in</h1>
+    <main>
+      <h1>My tickets</h1>
       <PageMessage
+        status={loading ? 'Loading your bookings…' : bookings.length || offers.length ? '' : 'You have no bookings yet.'}
         error={error}
-        status={result ? `Admitted ${result.reference} (${result.quantity} ticket(s)) at ${new Date(result.checkedInAt).toLocaleString()}` : ''}
       />
-      <form className="stack" onSubmit={submit}>
-        <label>Event (optional door filter)
-          <select value={eventId} onChange={(e) => setEventId(e.target.value)}>
-            <option value="">Any published event</option>
-            {events.map((ev) => (
-              <option key={ev.id} value={ev.id}>{ev.title} ({ev.city})</option>
+      {confirming && (
+        <section className="card" aria-live="polite">
+          <h2>Confirm cancellation</h2>
+          <p>Refund due: {money(confirming.refundAmountCents)}</p>
+          <button className="primary" disabled={busy} onClick={() => cancel(confirming.reference)}>
+            Confirm cancellation
+          </button>{' '}
+          <button disabled={busy} onClick={() => setConfirming(null)}>Keep booking</button>
+        </section>
+      )}
+      {offers.length > 0 && (
+        <section>
+          <h2>Waitlist offers</h2>
+          <ul className="event-list">
+            {offers.map((offer) => (
+              <OfferCard key={offer.id} offer={offer} onAccept={acceptOffer} disabled={busy} />
             ))}
-          </select>
-        </label>
-        <label>Ticket QR code token
-          <input
-            name="token"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            placeholder="Paste scanned QR token"
-            required
-          />
-        </label>
-        <button className="primary" disabled={busy}>
-          {busy ? 'Verifying…' : 'Scan & check in'}
-        </button>
-      </form>
+          </ul>
+        </section>
+      )}
+      {!loading && <ul className="event-list">
+        {bookings.map((booking) => (
+          <li className="card" key={booking.reference}>
+            <h2>{booking.reference}</h2>
+            <p>{booking.quantity} ticket(s) · {money(booking.amountCents)}</p>
+            <p>Status: {booking.status}</p>
+            {['pending', 'paid'].includes(booking.status) && (
+              <button disabled={busy} onClick={() => previewCancel(booking.reference)}>Cancel booking</button>
+            )}
+          </li>
+        ))}
+      </ul>}
     </main>
   );
 }
