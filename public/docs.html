@@ -7,14 +7,7 @@
   </head>
   <body>
     <div id="app"></div>
-    <!-- Scalar renders /openapi.json as interactive docs. It runs in the browser
-         only; the project itself still has no outside packages. -->
     <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.72.4/dist/browser/standalone.js"></script>
-    <script>
-      Scalar.createApiReference('#app', {
-        url: '/openapi.json',
-        authentication: { preferredSecurityScheme: 'BearerAuth' },
-      });
-    </script>
+    <script type="module" src="/js/api-docs.js"></script>
   </body>
 </html>

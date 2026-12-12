@@ -120,9 +120,9 @@ function mockCreateBooking({ tierId, quantity }) {
 }
 
 function mockPay(reference, paymentToken) {
-  if (!paymentToken) throw mockError('VALIDATION', 'paymentToken is required', 400);
   const booking = mockBookings.get(reference);
   if (!booking) throw mockError('NOT_FOUND', 'Booking not found', 404);
+  if (!paymentToken) throw mockError('VALIDATION', 'paymentToken is required', 400);
   if (booking.status !== 'pending') {
     throw mockError('INVALID_TRANSITION', 'The booking cannot be paid', 409);
   }

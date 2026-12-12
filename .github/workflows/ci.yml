@@ -21,7 +21,4 @@ jobs:
         run: npm run build:frontend
 
       - name: Run test suite
-        env:
-          JWT_SECRET: ci-jwt-secret-key-at-least-32-characters-long
-          TICKET_SECRET: ci-ticket-secret-key-at-least-32-characters-long
         run: npm test

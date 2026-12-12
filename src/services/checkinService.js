@@ -3,7 +3,13 @@ import { resolveClock } from '../lib/clock.js';
 import { verifyTicketToken } from '../lib/ticketToken.js';
 import { requireText } from '../domain/validation.js';
 
-export function createCheckinService({ repository, clock, now }) {
+export function createCheckinService({
+  repository,
+  clock,
+  now,
+  ticketSecret = process.env.TICKET_SECRET,
+  authSecret,
+}) {
   const activeClock = resolveClock({ clock, now });
 
   return {
@@ -18,7 +24,7 @@ export function createCheckinService({ repository, clock, now }) {
           ? requireText(input.eventId, 'eventId')
           : undefined;
 
-      const claims = verifyTicketToken(token);
+      const claims = verifyTicketToken(token, ticketSecret, authSecret);
       if (!claims) {
         throw new DomainError('INVALID', 'Ticket QR code is invalid or forged');
       }

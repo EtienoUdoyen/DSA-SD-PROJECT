@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createFakeClock } from '../src/lib/clock.js';
 import { createMockPaymentGateway } from '../src/lib/mockPaymentGateway.js';
-import { signTicketToken, verifyTicketToken } from '../src/lib/ticketToken.js';
+import { signTicketToken, validateTicketSecret, verifyTicketToken } from '../src/lib/ticketToken.js';
 import { createMemoryRepository } from '../src/repositories/memory.js';
 import { createSqliteRepository } from '../src/repositories/sqlite.js';
 import { createTicketingServer } from '../src/server.js';
@@ -42,6 +42,14 @@ describe('Build 9 ticketToken HMAC signing', () => {
     } finally {
       process.env.TICKET_SECRET = saved;
     }
+  });
+
+  it('refuses to reuse the login-token secret', () => {
+    const sharedSecret = 'same-secret-for-both-token-types-should-fail';
+    assert.throws(
+      () => validateTicketSecret({ ticketSecret: sharedSecret, authSecret: sharedSecret }),
+      /different from the login-token secret/,
+    );
   });
 });
 
@@ -217,6 +225,21 @@ for (const [label, makeRepo] of [
       });
       assert.equal(thirdLogin.status, 429);
       assert.equal(thirdLogin.body.error.code, 'RATE_LIMITED');
+
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const invalidCheckin = await ctx.api('POST', '/api/checkin', {
+          token: ctx.staff.token,
+          body: {},
+        });
+        assert.equal(invalidCheckin.status, 400);
+        assert.equal(invalidCheckin.body.error.code, 'VALIDATION');
+      }
+      const thirdCheckin = await ctx.api('POST', '/api/checkin', {
+        token: ctx.staff.token,
+        body: {},
+      });
+      assert.equal(thirdCheckin.status, 429);
+      assert.equal(thirdCheckin.body.error.code, 'RATE_LIMITED');
     });
   });
 }

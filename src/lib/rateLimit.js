@@ -2,10 +2,6 @@ import { DomainError } from '../domain/errors.js';
 import { resolveClock } from './clock.js';
 
 export function getClientIp(request) {
-  const forwarded = request.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0].trim();
-  }
   return request.socket?.remoteAddress || 'unknown';
 }
 

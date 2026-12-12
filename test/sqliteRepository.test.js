@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { openDatabase } from '../src/db/connection.js';
 import { createMockPaymentGateway } from '../src/lib/mockPaymentGateway.js';
 import { createSqliteRepository } from '../src/repositories/sqlite.js';
@@ -26,6 +27,40 @@ async function publishedTier(events, tier = {}) {
 }
 
 describe('SQLite repository', () => {
+  it('adds hold_until to an older bookings table without losing its rows', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'ticketing-'));
+    const path = join(directory, 'ticketing.db');
+    try {
+      const legacyDb = new DatabaseSync(path);
+      legacyDb.exec(`
+        CREATE TABLE bookings (
+          id TEXT PRIMARY KEY,
+          reference TEXT NOT NULL UNIQUE,
+          user_id TEXT,
+          event_id TEXT,
+          tier_id TEXT,
+          quantity INTEGER,
+          amount_cents INTEGER,
+          status TEXT,
+          charge_id TEXT,
+          created_at TEXT,
+          paid_at TEXT,
+          cancelled_at TEXT
+        );
+        INSERT INTO bookings (id, reference, status) VALUES ('b1', 'ABCDEFGH', 'pending');
+      `);
+      legacyDb.close();
+
+      const db = openDatabase(path);
+      const columns = db.prepare('PRAGMA table_info(bookings)').all().map((column) => column.name);
+      assert.ok(columns.includes('hold_until'));
+      assert.equal(db.prepare('SELECT reference FROM bookings WHERE id = ?').get('b1').reference, 'ABCDEFGH');
+      db.close();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('keeps its data after the database is closed and opened again (a server restart)', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'ticketing-'));
     const path = join(directory, 'ticketing.db');

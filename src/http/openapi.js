@@ -55,6 +55,7 @@ export const openApiDocument = {
     { name: 'Events', description: 'Organizers create and publish events. Anyone can search published ones.' },
     { name: 'Bookings', description: 'Attendees book, pay, cancel and receive refunds.' },
     { name: 'Waitlist', description: 'Attendees join waitlists for sold-out tiers and accept timed offers.' },
+    { name: 'Check-in', description: 'Staff validate and admit ticket holders.' },
     { name: 'System' },
   ],
   paths: {
@@ -344,6 +345,52 @@ export const openApiDocument = {
         },
       },
     },
+    '/api/checkin': {
+      post: {
+        tags: ['Check-in'],
+        summary: 'Check in a ticket',
+        description: 'Staff only. Verifies a signed QR token and atomically admits a paid booking once.',
+        operationId: 'checkIn',
+        security: asUser,
+        requestBody: {
+          required: true,
+          ...json({
+            type: 'object',
+            required: ['token'],
+            properties: {
+              token: { type: 'string', description: 'Signed ticket token from the attendee QR code.' },
+              eventId: { type: 'string', description: 'Optional expected event id.' },
+            },
+          }),
+        },
+        responses: {
+          200: {
+            description: 'The ticket was admitted.',
+            ...json({
+              type: 'object',
+              properties: {
+                reference: { type: 'string' },
+                eventId: { type: 'string' },
+                eventTitle: { type: 'string' },
+                tierName: { type: 'string' },
+                quantity: { type: 'integer' },
+                status: { const: 'checked_in' },
+                checkedInAt: { type: 'string', format: 'date-time' },
+              },
+            }),
+          },
+          400: errorResponse('The ticket token is invalid or forged.', ['INVALID', 'VALIDATION']),
+          401: errors.unauthenticated,
+          403: errors.forbidden,
+          409: errorResponse('The ticket was already used, is not paid, or belongs to another event.', [
+            'ALREADY_CHECKED_IN',
+            'INVALID_TRANSITION',
+            'WRONG_EVENT',
+          ]),
+          429: errorResponse('Too many check-in attempts from this IP.', ['RATE_LIMITED']),
+        },
+      },
+    },
     '/api/waitlist': {
       post: {
         tags: ['Bookings'],
@@ -536,6 +583,7 @@ export const openApiDocument = {
           quantity: { type: 'integer' },
           amountCents: { type: 'integer' },
           status: { type: 'string', enum: ['pending', 'paid', 'cancelled', 'refunded', 'checked_in'] },
+          ticketToken: { type: 'string', description: 'Signed ticket token, returned only for paid bookings.' },
           createdAt: { type: 'string', format: 'date-time' },
           holdUntil: { type: 'string', format: 'date-time' },
           paidAt: { type: 'string', format: 'date-time' },
