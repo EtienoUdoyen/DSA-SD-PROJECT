@@ -110,3 +110,10 @@ Build 7 prompt
   **Build 7 compatibility:** The browser branch remains on `fetch`; the only mock fallback is used when `window` is absent in Node tests, so it does not replace the Build 7 real API calls.
 
 Build 8 implemented the refund policy and exact boundaries, compare-and-set cancellation/refund behavior, timed waitlist offers, FIFO order, unpaid-hold expiry, maintenance execution, refund previews, waitlist API routes, and the related React UI. Build 7's browser requirement remains unchanged: the real browser frontend and browser API client use `fetch` and bearer tokens. The mock fallback added to the plain-JavaScript API is test-only and runs only outside a browser. Verification completed with 211 passing tests and 0 failures.
+
+## Build 9
+
+### Prompt 1: signed ticket QR codes and staff check-in
+- **What I asked:** Implement Build 9 ticket tokens, paid-booking QR codes, staff-only atomic check-in, security headers, login/check-in rate limits, CI, security documentation, and keep the frontend in React.
+- **What came back:** Added HMAC-SHA256 ticket tokens with a separate required secret, React ticket QR/check-in flows, memory and SQLite check-in services, atomic duplicate prevention, rate limiting, CSP/security headers, CI, configuration examples, and focused tests.
+- **What was wrong (or "nothing"):** The existing Build 9 code had incomplete service wiring and SQLite statements; an initial test also found the mock API validated an empty payment token before checking whether the booking existed. Those issues were fixed. The browser continues to use `fetch`; only test startup generates ephemeral secrets. Final validation: 222 tests passed, 0 failed, and the React frontend build passed. No Build 9 rule remained uncertain.

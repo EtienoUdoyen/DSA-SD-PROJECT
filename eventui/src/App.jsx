@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as api from './api.js';
 import { renderQrDataUrl } from '../../public/js/qr.js';
 import { clearSession, getSession, saveSession } from './session.js';
@@ -137,7 +137,6 @@ function EventPage({ user }) {
   const [booking, setBooking] = useState(null);
   const [paymentToken, setPaymentToken] = useState('tok_success');
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
 
   useEffect(() => {
     if (!eventId) {
@@ -250,7 +249,6 @@ function EventPage({ user }) {
           </ul>
         </section>
       )}
-      {notice && <p className="status" role="status">{notice}</p>}
     </main>
   );
 }
@@ -336,6 +334,7 @@ function TicketsPage() {
   const [offers, setOffers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [confirming, setConfirming] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -355,8 +354,6 @@ function TicketsPage() {
 
   useEffect(() => {
     refresh();
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
   }, []);
 
   async function previewCancel(reference) {
@@ -375,24 +372,12 @@ function TicketsPage() {
     setNotice('');
     try {
       const updated = await api.cancel(reference);
-      setConfirmingRef('');
+      setConfirming(null);
       if (updated.status === 'refunded') {
-        setNotice(`Booking ${reference} cancelled. Refund issued: ${money(updated.refundCents ?? 0)}.`);
+        setNotice(`Booking ${reference} cancelled. Refund issued: ${money(updated.refundAmountCents ?? 0)}.`);
       } else {
         setNotice(`Booking ${reference} cancelled.`);
       }
-      await refresh();
-    } catch (cause) {
-      setError(cause.message);
-    }
-  }
-
-  async function acceptOffer(entryId) {
-    setError('');
-    setNotice('');
-    try {
-      await api.cancel(reference);
-      setConfirming(null);
       await refresh();
     } catch (cause) {
       setError(cause.message);
@@ -404,12 +389,13 @@ function TicketsPage() {
   async function acceptOffer(offerId) {
     setBusy(true);
     setError('');
+    setNotice('');
     try {
       await api.acceptWaitlistOffer(offerId);
+      setNotice('Waitlist offer accepted. Your booking is ready to pay.');
       await refresh();
     } catch (cause) {
       setError(cause.message);
-      await refresh();
     } finally {
       setBusy(false);
     }
@@ -419,7 +405,7 @@ function TicketsPage() {
     <main>
       <h1>My tickets</h1>
       <PageMessage
-        status={loading ? 'Loading your bookings…' : bookings.length || offers.length ? '' : 'You have no bookings yet.'}
+        status={notice || (loading ? 'Loading your bookings…' : bookings.length || offers.length ? '' : 'You have no bookings yet.')}
         error={error}
       />
       {confirming && (
@@ -448,12 +434,146 @@ function TicketsPage() {
             <h2>{booking.reference}</h2>
             <p>{booking.quantity} ticket(s) · {money(booking.amountCents)}</p>
             <p>Status: {booking.status}</p>
+            {booking.status === 'paid' && booking.ticketToken && (
+              <img
+                className="ticket-qr"
+                src={renderQrDataUrl(booking.ticketToken)}
+                alt={`QR code for booking ${booking.reference}`}
+              />
+            )}
             {['pending', 'paid'].includes(booking.status) && (
               <button disabled={busy} onClick={() => previewCancel(booking.reference)}>Cancel booking</button>
             )}
           </li>
         ))}
       </ul>}
+    </main>
+  );
+}
+
+function CheckinPage() {
+  const [code, setCode] = useState('');
+  const [eventId, setEventId] = useState('');
+  const [scanning, setScanning] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [result, setResult] = useState(null);
+  const videoRef = useRef(null);
+
+  useEffect(() => {
+    if (!scanning) return undefined;
+    let active = true;
+    let stream;
+    const video = videoRef.current;
+
+    async function startScanning() {
+      if (!window.BarcodeDetector || !navigator.mediaDevices?.getUserMedia) {
+        setError('QR scanning is not supported here. Paste the ticket code instead.');
+        setScanning(false);
+        return;
+      }
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } } });
+        if (!active || !video) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        video.srcObject = stream;
+        await video.play();
+        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        const scanFrame = async () => {
+          if (!active || !video) return;
+          if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+            try {
+              const codes = await detector.detect(video);
+              if (codes[0]?.rawValue) {
+                setCode(codes[0].rawValue);
+                setScanning(false);
+                return;
+              }
+            } catch (cause) {
+              setError(`Could not read the QR code: ${cause.message}`);
+              setScanning(false);
+              return;
+            }
+          }
+          if (active) requestAnimationFrame(scanFrame);
+        };
+        requestAnimationFrame(scanFrame);
+      } catch (cause) {
+        setError(`Camera access failed: ${cause.message}. Paste the ticket code instead.`);
+        setScanning(false);
+      }
+    }
+
+    startScanning();
+    return () => {
+      active = false;
+      stream?.getTracks().forEach((track) => track.stop());
+      if (video) {
+        video.pause();
+        video.srcObject = null;
+      }
+    };
+  }, [scanning]);
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setNotice('');
+    setResult(null);
+    try {
+      const body = { token: code.trim() };
+      if (eventId.trim()) body.eventId = eventId.trim();
+      setResult(await api.checkIn(body));
+      setNotice('Ticket accepted.');
+      setCode('');
+    } catch (cause) {
+      setError(cause.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="narrow">
+      <h1>Staff check-in</h1>
+      <PageMessage error={error} status={notice} />
+      <form className="stack" onSubmit={submit}>
+        <label>Ticket code
+          <textarea
+            name="ticketCode"
+            rows="4"
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+            required
+            autoComplete="off"
+          />
+        </label>
+        <label>Expected event ID (optional)
+          <input value={eventId} onChange={(event) => setEventId(event.target.value)} />
+        </label>
+        {scanning && <video ref={videoRef} className="scanner-video" muted playsInline aria-label="QR scanner" />}
+        <div className="button-row">
+          <button type="button" disabled={busy} onClick={() => { setError(''); setScanning((value) => !value); }}>
+            {scanning ? 'Stop camera' : 'Scan QR code'}
+          </button>
+          <button className="primary" disabled={busy || !code.trim()}>
+            {busy ? 'Checking…' : 'Check in ticket'}
+          </button>
+        </div>
+      </form>
+      {result && (
+        <section className="card checkin-result" aria-live="polite">
+          <h2>Checked in</h2>
+          <p>{result.eventTitle} · {result.tierName}</p>
+          <p>Booking {result.reference} · {result.quantity} ticket(s)</p>
+          <p>Admitted at {new Date(result.checkedInAt).toLocaleString()}</p>
+        </section>
+      )}
     </main>
   );
 }

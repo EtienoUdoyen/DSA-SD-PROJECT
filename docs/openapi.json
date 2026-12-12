@@ -22,7 +22,15 @@
     },
     {
       "name": "Bookings",
-      "description": "Attendees book, pay and cancel. Only the person who made a booking can see or change it."
+      "description": "Attendees book, pay, cancel and receive refunds."
+    },
+    {
+      "name": "Waitlist",
+      "description": "Attendees join waitlists for sold-out tiers and accept timed offers."
+    },
+    {
+      "name": "Check-in",
+      "description": "Staff validate and admit ticket holders."
     },
     {
       "name": "System"
@@ -249,7 +257,6 @@
           "Events"
         ],
         "summary": "Create an event",
-        "description": "Creates a **draft** event owned by the caller. Drafts are not on the public list. (S02)",
         "operationId": "createEvent",
         "security": [
           {
@@ -304,14 +311,12 @@
           "Events"
         ],
         "summary": "Search published events",
-        "description": "Search, filter and sort **published** events. Every parameter is optional. (S05)",
         "operationId": "searchEvents",
         "security": [],
         "parameters": [
           {
             "name": "q",
             "in": "query",
-            "description": "Text in the title or venue, ignoring case.",
             "schema": {
               "type": "string"
             }
@@ -319,16 +324,13 @@
           {
             "name": "city",
             "in": "query",
-            "description": "Exact city, ignoring case.",
             "schema": {
               "type": "string"
-            },
-            "example": "lagos"
+            }
           },
           {
             "name": "from",
             "in": "query",
-            "description": "Earliest start, inclusive.",
             "schema": {
               "type": "string",
               "format": "date"
@@ -337,7 +339,6 @@
           {
             "name": "to",
             "in": "query",
-            "description": "Latest start, inclusive. A date-only value includes the whole day.",
             "schema": {
               "type": "string",
               "format": "date"
@@ -346,7 +347,6 @@
           {
             "name": "maxPriceCents",
             "in": "query",
-            "description": "Cheapest tier must cost at most this. Events with no tiers are left out.",
             "schema": {
               "type": "integer",
               "minimum": 0
@@ -355,7 +355,6 @@
           {
             "name": "onlyAvailable",
             "in": "query",
-            "description": "Only events with seats left.",
             "schema": {
               "type": "boolean"
             }
@@ -443,7 +442,6 @@
           "Events"
         ],
         "summary": "View an event",
-        "description": "A published event, or your own draft. Includes each tier with its seats left.",
         "operationId": "getEvent",
         "security": [
           {},
@@ -492,7 +490,6 @@
           "Events"
         ],
         "summary": "Add a ticket tier",
-        "description": "Only the organizer of the event can add tiers. (S03)",
         "operationId": "addTier",
         "security": [
           {
@@ -522,7 +519,7 @@
         },
         "responses": {
           "201": {
-            "description": "The new tier, with 0 sold.",
+            "description": "The new tier.",
             "content": {
               "application/json": {
                 "schema": {
@@ -580,7 +577,6 @@
           "Events"
         ],
         "summary": "Publish an event",
-        "description": "Puts the event on the public list. It needs at least one tier. (S04)",
         "operationId": "publishEvent",
         "security": [
           {
@@ -658,7 +654,6 @@
           "Events"
         ],
         "summary": "Unpublish an event",
-        "description": "Takes the event off the public list and makes it a draft again. (S04)",
         "operationId": "unpublishEvent",
         "security": [
           {
@@ -779,7 +774,6 @@
           "Bookings"
         ],
         "summary": "Book tickets",
-        "description": "Holds seats in a tier of a published event. The booking starts as `pending`. (S06)",
         "operationId": "book",
         "security": [
           {
@@ -1192,6 +1186,130 @@
         }
       }
     },
+    "/api/checkin": {
+      "post": {
+        "tags": [
+          "Check-in"
+        ],
+        "summary": "Check in a ticket",
+        "description": "Staff only. Verifies a signed QR token and atomically admits a paid booking once.",
+        "operationId": "checkIn",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token"
+                ],
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "description": "Signed ticket token from the attendee QR code."
+                  },
+                  "eventId": {
+                    "type": "string",
+                    "description": "Optional expected event id."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The ticket was admitted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reference": {
+                      "type": "string"
+                    },
+                    "eventId": {
+                      "type": "string"
+                    },
+                    "eventTitle": {
+                      "type": "string"
+                    },
+                    "tierName": {
+                      "type": "string"
+                    },
+                    "quantity": {
+                      "type": "integer"
+                    },
+                    "status": {
+                      "const": "checked_in"
+                    },
+                    "checkedInAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The ticket token is invalid or forged. Possible codes: `INVALID`, `VALIDATION`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No token, or the token is edited or expired. Possible codes: `UNAUTHENTICATED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role is not allowed to do this, or the thing is not yours. Possible codes: `FORBIDDEN`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The ticket was already used, is not paid, or belongs to another event. Possible codes: `ALREADY_CHECKED_IN`, `INVALID_TRANSITION`, `WRONG_EVENT`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many check-in attempts from this IP. Possible codes: `RATE_LIMITED`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/waitlist": {
       "post": {
         "tags": [
@@ -1574,12 +1692,10 @@
             "type": [
               "integer",
               "null"
-            ],
-            "description": "Price of the cheapest tier, or null with no tiers."
+            ]
           },
           "seatsLeft": {
-            "type": "integer",
-            "description": "Seats left across all tiers."
+            "type": "integer"
           }
         }
       },
@@ -1722,8 +1838,7 @@
             "type": "integer"
           },
           "amountCents": {
-            "type": "integer",
-            "description": "Tier price times quantity."
+            "type": "integer"
           },
           "status": {
             "type": "string",
@@ -1735,7 +1850,15 @@
               "checked_in"
             ]
           },
+          "ticketToken": {
+            "type": "string",
+            "description": "Signed ticket token, returned only for paid bookings."
+          },
           "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "holdUntil": {
             "type": "string",
             "format": "date-time"
           },
@@ -1748,10 +1871,6 @@
             "format": "date-time"
           },
           "expiredAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "holdUntil": {
             "type": "string",
             "format": "date-time"
           },

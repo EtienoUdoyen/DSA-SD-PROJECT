@@ -51,6 +51,7 @@ const toBooking = (row) =>
     paidAt: row.paid_at,
     cancelledAt: row.cancelled_at,
     expiredAt: row.expired_at,
+    checkedInAt: row.checked_in_at,
   });
 
 const toWaitlistEntry = (row) =>
@@ -104,19 +105,24 @@ export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
 
     insertBooking: db.prepare(
       `INSERT INTO bookings (id, reference, user_id, event_id, tier_id, quantity, amount_cents,
-                             status, charge_id, created_at, paid_at, cancelled_at, expired_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                             status, charge_id, created_at, hold_until, paid_at, cancelled_at, expired_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ),
     findBookingByReference: db.prepare('SELECT * FROM bookings WHERE reference = ?'),
     listBookingsForUser: db.prepare('SELECT * FROM bookings WHERE user_id = ? ORDER BY created_at DESC, rowid DESC'),
     updateBooking: db.prepare(
-      `UPDATE bookings SET status = ?, charge_id = ?, paid_at = ?, cancelled_at = ?, expired_at = ?
+      `UPDATE bookings SET status = ?, charge_id = ?, hold_until = ?, paid_at = ?, cancelled_at = ?, expired_at = ?
        WHERE reference = ?`,
     ),
     compareAndSetBookingStatus: db.prepare(
-      `UPDATE bookings SET status = ?, charge_id = ?, paid_at = ?, cancelled_at = ?, expired_at = ?
+      `UPDATE bookings SET status = ?, charge_id = ?, hold_until = ?, paid_at = ?, cancelled_at = ?, expired_at = ?
        WHERE reference = ? AND status = ?`,
     ),
+    checkInBooking: db.prepare(
+      `UPDATE bookings SET status = 'checked_in', checked_in_at = ?
+       WHERE reference = ? AND status = 'paid'`,
+    ),
+    findCheckedInBooking: db.prepare('SELECT * FROM bookings WHERE reference = ?'),
     listExpiredPendingBookings: db.prepare(
       "SELECT * FROM bookings WHERE status = 'pending' AND created_at <= ? ORDER BY created_at, rowid",
     ),
@@ -186,6 +192,7 @@ export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
       booking.status,
       booking.chargeId ?? null,
       booking.createdAt,
+      booking.holdUntil ?? null,
       booking.paidAt ?? null,
       booking.cancelledAt ?? null,
       booking.expiredAt ?? null,
@@ -275,9 +282,6 @@ export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
     async listBookingsForUser(userId) {
       return sql.listBookingsForUser.all(userId).map(toBooking);
     },
-    async listPendingBookings() {
-      return sql.listPendingBookings.all().map(toBooking);
-    },
     async updateBooking(booking) {
       sql.updateBooking.run(
         booking.status,
@@ -294,6 +298,7 @@ export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
       const result = sql.compareAndSetBookingStatus.run(
         booking.status,
         booking.chargeId ?? null,
+        booking.holdUntil ?? null,
         booking.paidAt ?? null,
         booking.cancelledAt ?? null,
         booking.expiredAt ?? null,
@@ -301,6 +306,10 @@ export function createSqliteRepository({ path, db = openDatabase(path) } = {}) {
         expectedStatus,
       );
       return result.changes === 1;
+    },
+    async checkInBooking(reference, checkedInAt) {
+      if (sql.checkInBooking.run(checkedInAt, reference).changes !== 1) return undefined;
+      return toBooking(sql.findCheckedInBooking.get(reference));
     },
     async listExpiredPendingBookings(cutoff) {
       return sql.listExpiredPendingBookings.all(cutoff).map(toBooking);

@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS bookings (
   hold_until    TEXT,
   paid_at       TEXT,
   cancelled_at  TEXT,
-  expired_at    TEXT
+  expired_at    TEXT,
+  checked_in_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS ticket_tiers_event_id ON ticket_tiers (event_id);

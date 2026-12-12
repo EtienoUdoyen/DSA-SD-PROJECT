@@ -1,10 +1,16 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { DomainError } from '../domain/errors.js';
 
-function getTicketSecret() {
-  const secret = process.env.TICKET_SECRET;
-  if (!secret || secret.length < 32) {
+export function validateTicketSecret({
+  ticketSecret = process.env.TICKET_SECRET,
+  authSecret = process.env.AUTH_SECRET ?? process.env.JWT_SECRET,
+} = {}) {
+  const secret = ticketSecret;
+  if (typeof secret !== 'string' || secret.length < 32) {
     throw new Error('TICKET_SECRET must be configured with at least 32 characters');
+  }
+  if (secret === authSecret) {
+    throw new Error('TICKET_SECRET must be different from the login-token secret');
   }
   return secret;
 }
@@ -25,11 +31,11 @@ function computeSignature(encodedPayload, secret) {
   return createHmac('sha256', secret).update(encodedPayload).digest('base64url');
 }
 
-export function signTicketToken(reference, now = new Date()) {
+export function signTicketToken(reference, now = new Date(), ticketSecret, authSecret) {
   if (typeof reference !== 'string' || !reference.trim()) {
     throw new DomainError('VALIDATION', 'Booking reference is required to sign a ticket');
   }
-  const secret = getTicketSecret();
+  const secret = validateTicketSecret({ ticketSecret, authSecret });
   const payload = {
     ref: reference.trim().toUpperCase(),
     iat: Math.floor(new Date(now).getTime() / 1000),
@@ -39,8 +45,8 @@ export function signTicketToken(reference, now = new Date()) {
   return `${encodedPayload}.${signature}`;
 }
 
-export function verifyTicketToken(token) {
-  const secret = getTicketSecret();
+export function verifyTicketToken(token, ticketSecret, authSecret) {
+  const secret = validateTicketSecret({ ticketSecret, authSecret });
   if (typeof token !== 'string') return null;
 
   const parts = token.trim().split('.');
@@ -58,9 +64,11 @@ export function verifyTicketToken(token) {
   if (
     !payload ||
     typeof payload !== 'object' ||
+    Array.isArray(payload) ||
+    Object.keys(payload).sort().join(',') !== 'iat,ref' ||
     typeof payload.ref !== 'string' ||
     !payload.ref ||
-    typeof payload.iat !== 'number'
+    !Number.isSafeInteger(payload.iat)
   ) {
     return null;
   }

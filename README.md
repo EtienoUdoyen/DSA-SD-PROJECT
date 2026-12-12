@@ -96,8 +96,8 @@ uses the dependencies in `eventui/`:
 npm --prefix eventui install
 ```
 
-Create `.env` from `.env.example` and set `JWT_SECRET` to a private random value
-of at least 32 characters. Never commit `.env`.
+Create `.env` from `.env.example` and set `AUTH_SECRET` and `TICKET_SECRET` to
+different private random values of at least 32 characters. Never commit `.env`.
 
 ### 3. Run the demo
 

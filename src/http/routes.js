@@ -6,6 +6,7 @@
 
 import { createGuards } from './guards.js';
 import { openApiDocument } from './openapi.js';
+import { getClientIp } from '../lib/rateLimit.js';
 
 // Query strings are always text. Turn the number and flag fields into real
 // types, and let the domain rules decide whether they are valid.
@@ -24,14 +25,30 @@ function searchCriteria(query) {
   };
 }
 
-export function registerApiRoutes(router, { eventService, bookingService, waitlistService, authService, authSecret, now }) {
+export function registerApiRoutes(
+  router,
+  {
+    eventService,
+    bookingService,
+    waitlistService,
+    authService,
+    authSecret,
+    checkinService,
+    loginLimiter,
+    checkinLimiter,
+    now,
+  },
+) {
   const { optionalUser, requireUser, requireRole } = createGuards({ authSecret, now });
 
   router.get('/openapi.json', () => ({ status: 200, body: openApiDocument }));
 
   // --- Accounts: anyone can reach these two ---
   router.post('/api/auth/signup', async ({ body }) => ({ status: 201, body: await authService.signup(body) }));
-  router.post('/api/auth/login', async ({ body }) => ({ status: 200, body: await authService.login(body) }));
+  router.post('/api/auth/login', async ({ request, body }) => {
+    loginLimiter?.check(`login:${getClientIp(request)}`);
+    return { status: 200, body: await authService.login(body) };
+  });
   router.get('/api/auth/me', async ({ request }) => ({
     status: 200,
     body: await authService.me(requireUser(request).id),
@@ -123,34 +140,9 @@ export function registerApiRoutes(router, { eventService, bookingService, waitli
     body: await bookingService.acceptWaitlistOffer(requireRole(request, 'attendee').id, params.offerId),
   }));
 
-  router.get('/api/waitlist', async ({ request }) => ({
-    status: 200,
-    body: {
-      entries: await waitlistService.listForUser(
-        requireRole(request, 'attendee').id,
-      ),
-    },
-  }));
-
-  router.post('/api/waitlist', async ({ request, body }) => ({
-    status: 201,
-    body: await waitlistService.join(
-      requireRole(request, 'attendee').id,
-      body,
-    ),
-  }));
-
-  router.post('/api/waitlist/:id/accept', async ({ request, params }) => ({
-    status: 201,
-    body: await waitlistService.accept(
-      requireRole(request, 'attendee').id,
-      params.id,
-    ),
-  }));
-
   router.post('/api/checkin', async ({ request, body }) => {
-    requireRole(request, 'staff');
     checkinLimiter?.check(`checkin:${getClientIp(request)}`);
+    requireRole(request, 'staff');
     return {
       status: 200,
       body: await checkinService.checkIn(body),

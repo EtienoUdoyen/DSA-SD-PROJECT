@@ -16,4 +16,4 @@ export const BOOKING_HOLD_MS = 10 * 60 * 1000;
 // string (at least 16 characters) and never commit it. If it is not set, the
 // server makes a random one each time it starts, so everyone is logged out on
 // a restart.
-export const AUTH_SECRET = process.env.AUTH_SECRET || undefined;
+export const AUTH_SECRET = process.env.AUTH_SECRET || process.env.JWT_SECRET || undefined;

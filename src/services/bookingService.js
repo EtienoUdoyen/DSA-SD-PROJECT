@@ -2,20 +2,29 @@ import { assertTransition } from '../domain/bookingStateMachine.js';
 import { DomainError } from '../domain/errors.js';
 import { calculateRefund } from '../domain/refundPolicy.js';
 import { newId, referenceCode } from '../domain/ids.js';
-import { calculateRefund } from '../domain/refundPolicy.js';
 import { requireQuantity, requireText, soldOutError } from '../domain/validation.js';
 import { BOOKING_HOLD_MS } from '../config.js';
 import { createClock } from '../lib/clock.js';
 import { createSeatService } from './seatService.js';
 import { createWaitlistService } from './waitlistService.js';
 import { requireActor } from './eventService.js';
-import { createSeatService } from './seatService.js';
+import { signTicketToken } from '../lib/ticketToken.js';
 
-function toPublicBooking(booking, holdTimeMs) {
+function toPublicBooking(booking, holdTimeMs, ticketSecret, authSecret) {
   const { id, userId, chargeId, ...visible } = booking;
   return {
     ...visible,
-    holdUntil: new Date(new Date(booking.createdAt).getTime() + holdTimeMs).toISOString(),
+    holdUntil: booking.holdUntil ?? new Date(new Date(booking.createdAt).getTime() + holdTimeMs).toISOString(),
+    ...(booking.status === 'paid'
+      ? {
+          ticketToken: signTicketToken(
+            booking.reference,
+            new Date(booking.paidAt ?? booking.createdAt),
+            ticketSecret,
+            authSecret,
+          ),
+        }
+      : {}),
   };
 }
 
@@ -26,6 +35,8 @@ export function createBookingService({
   holdTimeMs = BOOKING_HOLD_MS,
   waitlistService,
   seatService,
+  ticketSecret = process.env.TICKET_SECRET,
+  authSecret,
 }) {
   const waitlist = waitlistService ?? createWaitlistService({ repository, clock });
   const seats = seatService ?? createSeatService({ waitlistService: waitlist });
@@ -58,6 +69,7 @@ export function createBookingService({
       amountCents,
       status,
       createdAt: now.toISOString(),
+      holdUntil: new Date(now.getTime() + holdTimeMs).toISOString(),
     };
     return repository.insertBooking(booking);
   }
@@ -83,8 +95,6 @@ export function createBookingService({
   }
 
   return {
-    createBookingFromHeldSeats,
-
     async book(actorId, input) {
       const userId = requireActor(actorId);
       if (input === null || typeof input !== 'object' || Array.isArray(input)) {
@@ -113,7 +123,7 @@ export function createBookingService({
           quantity,
           amountCents: tier.priceCents * quantity,
         });
-        return toPublicBooking(booking, holdTimeMs);
+        return toPublicBooking(booking, holdTimeMs, ticketSecret, authSecret);
       } catch (error) {
         await repository.releaseSeats(tierId, quantity);
         throw error;
@@ -129,7 +139,7 @@ export function createBookingService({
             repository.findTier(booking.tierId),
           ]);
           return {
-            ...toPublicBooking(booking, holdTimeMs),
+            ...toPublicBooking(booking, holdTimeMs, ticketSecret, authSecret),
             event: event && { title: event.title, city: event.city, venue: event.venue, startsAt: event.startsAt },
             tierName: tier?.name,
           };
@@ -138,12 +148,12 @@ export function createBookingService({
     },
 
     async getBooking(actorId, reference) {
-      return toPublicBooking(await getOwnBooking(requireActor(actorId), reference), holdTimeMs);
+      return toPublicBooking(await getOwnBooking(requireActor(actorId), reference), holdTimeMs, ticketSecret, authSecret);
     },
 
     async listBookings(actorId) {
       return (await repository.listBookingsForUser(requireActor(actorId))).map((booking) =>
-        toPublicBooking(booking, holdTimeMs),
+        toPublicBooking(booking, holdTimeMs, ticketSecret, authSecret),
       );
     },
 
@@ -159,11 +169,6 @@ export function createBookingService({
       }
       assertTransition(booking.status, 'paid');
 
-      if (isBookingExpired(booking, activeClock.now().getTime())) {
-        await expireSingleBooking(booking);
-        throw new DomainError('BOOKING_EXPIRED', 'This booking hold has expired');
-      }
-
       const paymentToken = requireText(input?.paymentToken, 'paymentToken');
 
       const charge = await paymentGateway.charge({
@@ -176,7 +181,7 @@ export function createBookingService({
       }
 
       const paid = { ...booking, status: 'paid', chargeId: charge.chargeId, paidAt: clock.now().toISOString() };
-      return toPublicBooking(await repository.updateBooking(paid), holdTimeMs);
+      return toPublicBooking(await repository.updateBooking(paid), holdTimeMs, ticketSecret, authSecret);
     },
 
     async previewCancellation(actorId, reference) {
@@ -201,7 +206,7 @@ export function createBookingService({
           throw new DomainError('INVALID_TRANSITION', 'This booking has already changed');
         }
         await seats.releaseSeats(booking.tierId, booking.quantity);
-        return toPublicBooking(cancelled, holdTimeMs);
+        return toPublicBooking(cancelled, holdTimeMs, ticketSecret, authSecret);
       }
 
       assertTransition(booking.status, 'refunded');
@@ -222,7 +227,7 @@ export function createBookingService({
         throw new DomainError('INVALID_TRANSITION', 'This booking has already changed');
       }
       await seats.releaseSeats(booking.tierId, booking.quantity);
-      return { ...toPublicBooking(refunded, holdTimeMs), refundAmountCents };
+      return { ...toPublicBooking(refunded, holdTimeMs, ticketSecret, authSecret), refundAmountCents };
     },
 
     expire: expirePending,
@@ -253,6 +258,7 @@ export function createBookingService({
         amountCents: tier.priceCents * offer.quantity,
         status: 'pending',
         createdAt: now.toISOString(),
+        holdUntil: new Date(now.getTime() + holdTimeMs).toISOString(),
       };
       const accepted = await repository.acceptWaitlistOffer(offerId, userId, booking, now.toISOString());
       if (!accepted) {
@@ -264,7 +270,7 @@ export function createBookingService({
         throw new DomainError('INVALID_STATE', 'This waitlist offer is no longer available');
       }
       await waitlist.offerNext(offer.tierId);
-      return toPublicBooking(accepted, holdTimeMs);
+      return toPublicBooking(accepted, holdTimeMs, ticketSecret, authSecret);
     },
   };
 }

@@ -30,6 +30,8 @@ export function openDatabase(path = MEMORY) {
   const userColumns = db.prepare('PRAGMA table_info(users)').all().map((column) => column.name);
   if (!userColumns.includes('password_hash')) db.exec('ALTER TABLE users ADD COLUMN password_hash TEXT');
   const bookingColumns = db.prepare('PRAGMA table_info(bookings)').all().map((column) => column.name);
+  if (!bookingColumns.includes('hold_until')) db.exec('ALTER TABLE bookings ADD COLUMN hold_until TEXT');
   if (!bookingColumns.includes('expired_at')) db.exec('ALTER TABLE bookings ADD COLUMN expired_at TEXT');
+  if (!bookingColumns.includes('checked_in_at')) db.exec('ALTER TABLE bookings ADD COLUMN checked_in_at TEXT');
   return db;
 }
