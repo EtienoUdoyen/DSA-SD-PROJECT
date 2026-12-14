@@ -30,6 +30,7 @@ button.primary { border-color: #087c68; background: #087c68; color: #fff; }
 .countdown { font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .ticket-qr { display: block; width: min(220px, 100%); height: auto; margin: 12px 0; image-rendering: pixelated; }
 .button-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.load-more { display: flex; justify-content: center; margin-top: 20px; }
 .scanner-video { width: 100%; max-height: 360px; border-radius: 8px; background: #182b3a; object-fit: cover; }
 .checkin-result { margin-top: 20px; }
 .status { color: #3f565d; }

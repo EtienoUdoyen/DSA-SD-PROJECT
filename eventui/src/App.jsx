@@ -5,6 +5,7 @@ import { clearSession, getSession, saveSession } from './session.js';
 import './App.css';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const EVENT_PAGE_SIZE = 20;
 
 function previewRefundCents(booking, event) {
   if (!booking || booking.status !== 'paid') return 0;
@@ -53,23 +54,37 @@ function PageMessage({ error, status }) {
 
 function EventList() {
   const [events, setEvents] = useState([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
+  const [loadMoreError, setLoadMoreError] = useState('');
   const [filters, setFilters] = useState({ q: '', city: '', maxPrice: '', sort: 'date' });
+  const requestGeneration = useRef(0);
 
   useEffect(() => {
     let active = true;
+    ++requestGeneration.current;
     setLoading(true);
+    setLoadingMore(false);
     setError('');
+    setLoadMoreError('');
+    setEvents([]);
+    setTotal(0);
     const criteria = {
       q: filters.q,
       city: filters.city,
       sort: filters.sort,
       maxPriceCents: filters.maxPrice === '' ? undefined : Math.round(Number(filters.maxPrice) * 100),
+      limit: EVENT_PAGE_SIZE,
+      offset: 0,
     };
     api.listEvents(criteria)
-      .then(({ events: results }) => {
-        if (active) setEvents(results);
+      .then(({ events: results, total: resultTotal }) => {
+        if (active) {
+          setEvents(results);
+          setTotal(resultTotal);
+        }
       })
       .catch((cause) => {
         if (active) setError(cause.message);
@@ -79,6 +94,31 @@ function EventList() {
       });
     return () => { active = false; };
   }, [filters]);
+
+  async function loadMore() {
+    if (loadingMore || events.length >= total) return;
+    const generation = requestGeneration.current;
+    setLoadingMore(true);
+    setLoadMoreError('');
+    try {
+      const { events: results, total: resultTotal } = await api.listEvents({
+        q: filters.q,
+        city: filters.city,
+        sort: filters.sort,
+        maxPriceCents: filters.maxPrice === '' ? undefined : Math.round(Number(filters.maxPrice) * 100),
+        limit: EVENT_PAGE_SIZE,
+        offset: events.length,
+      });
+      if (generation === requestGeneration.current) {
+        setEvents((current) => [...current, ...results]);
+        setTotal(resultTotal);
+      }
+    } catch (cause) {
+      if (generation === requestGeneration.current) setLoadMoreError(cause.message);
+    } finally {
+      if (generation === requestGeneration.current) setLoadingMore(false);
+    }
+  }
 
   function update(event) {
     setFilters((current) => ({ ...current, [event.target.name]: event.target.value }));
@@ -109,19 +149,32 @@ function EventList() {
           </select>
         </label>
       </form>
-      <PageMessage status={loading ? 'Loading events…' : `${events.length} event(s) found`} error={error} />
+      <PageMessage
+        status={loading ? 'Loading events…' : `Showing ${events.length} of ${total} events`}
+        error={error}
+      />
       {!loading && !error && (
-        <ul className="event-list">
-          {events.map((event) => (
-            <li className="card" key={event.id}>
-              <h2><a href={`/event.html?id=${encodeURIComponent(event.id)}`}>{event.title}</a></h2>
-              <p>{event.city} · {event.venue}</p>
-              <p>{new Date(event.startsAt).toLocaleString()}</p>
-              <p className="price">{event.minPriceCents === null ? 'No tickets yet' : `From ${money(event.minPriceCents)}`}</p>
-              <p>{event.seatsLeft ? `${event.seatsLeft} seats left` : 'Sold out'}</p>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="event-list">
+            {events.map((event) => (
+              <li className="card" key={event.id}>
+                <h2><a href={`/event.html?id=${encodeURIComponent(event.id)}`}>{event.title}</a></h2>
+                <p>{event.city} · {event.venue}</p>
+                <p>{new Date(event.startsAt).toLocaleString()}</p>
+                <p className="price">{event.minPriceCents === null ? 'No tickets yet' : `From ${money(event.minPriceCents)}`}</p>
+                <p>{event.seatsLeft ? `${event.seatsLeft} seats left` : 'Sold out'}</p>
+              </li>
+            ))}
+          </ul>
+          {loadMoreError && <PageMessage error={loadMoreError} />}
+          {events.length < total && (
+            <div className="load-more">
+              <button type="button" onClick={loadMore} disabled={loadingMore}>
+                {loadingMore ? 'Loading…' : 'Load more'}
+              </button>
+            </div>
+          )}
+        </>
       )}
     </main>
   );
